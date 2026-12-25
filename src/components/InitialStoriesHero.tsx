@@ -1,7 +1,8 @@
 import React from 'react';
 import { Article } from '../types';
 import { translateArticleData, getUIText, translateCategory } from '../utils/translations';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, Play } from 'lucide-react';
+import { isVideoStory } from '../utils/videoUtils';
 
 interface InitialStoriesHeroProps {
   leadStory: Article;
@@ -68,6 +69,13 @@ export const InitialStoriesHero: React.FC<InitialStoriesHeroProps> = ({
                   {getUIText('breakingNews', language)}
                 </span>
               )}
+
+              {isVideoStory(leadStory) && (
+                <span className="bg-rose-700 text-white text-[9px] font-black uppercase px-2 py-0.5 tracking-wider inline-flex items-center gap-1">
+                  <Play className="w-2.5 h-2.5 fill-current" />
+                  {leadStory.video_source === 'youtube' ? 'YOUTUBE VIDEO' : 'VIDEO'}
+                </span>
+              )}
             </div>
 
             <div 
@@ -92,6 +100,18 @@ export const InitialStoriesHero: React.FC<InitialStoriesHeroProps> = ({
               decoding="async"
               className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
             />
+            {isVideoStory(leadStory) && (
+              <div className="absolute inset-0 bg-black/20 group-hover:bg-black/35 transition flex items-center justify-center">
+                <div className="w-16 h-16 rounded-full bg-rose-600/95 group-hover:scale-110 transition flex items-center justify-center shadow-2xl border-2 border-white">
+                  <Play className="w-7 h-7 text-white fill-current ml-1" />
+                </div>
+                {leadStory.video_duration && (
+                  <span className="absolute bottom-3 right-3 bg-black/85 text-white text-xs font-mono font-bold px-2 py-0.5 rounded-xs">
+                    {leadStory.video_duration}
+                  </span>
+                )}
+              </div>
+            )}
             {leadStory.image_caption && leadStory.image_caption.trim() && !leadStory.image_caption.toLowerCase().includes('lankaecon news desk report') && (
               <div className="absolute bottom-0 inset-x-0 bg-black/75 text-white text-[9px] sm:text-[10px] font-mono tracking-wider uppercase px-3 py-1 truncate">
                 {leadStory.image_caption}
@@ -150,6 +170,16 @@ export const InitialStoriesHero: React.FC<InitialStoriesHeroProps> = ({
                   decoding="async"
                   className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                 />
+                {isVideoStory(secondaryStory1) && (
+                  <div className="absolute inset-0 bg-black/25 group-hover:bg-black/40 transition flex items-center justify-center">
+                    <div className="w-10 h-10 rounded-full bg-rose-600/95 flex items-center justify-center shadow-md border-2 border-white">
+                      <Play className="w-4 h-4 text-white fill-current ml-0.5" />
+                    </div>
+                    <span className="absolute top-1.5 left-1.5 bg-rose-700 text-white text-[8px] font-black uppercase px-1.5 py-0.5 tracking-wider rounded-xs">
+                      {secondaryStory1.video_source === 'youtube' ? 'YOUTUBE' : 'VIDEO'}
+                    </span>
+                  </div>
+                )}
               </div>
 
               {/* Ticker Tags */}
@@ -193,7 +223,7 @@ export const InitialStoriesHero: React.FC<InitialStoriesHeroProps> = ({
               className="group cursor-pointer flex flex-col space-y-2"
             >
               {/* Image on top */}
-              <div className="w-full aspect-[16/10] overflow-hidden bg-slate-100 border border-slate-200 shadow-2xs">
+              <div className="w-full aspect-[16/10] overflow-hidden bg-slate-100 border border-slate-200 shadow-2xs relative">
                 <img
                   src={secondaryStory2.featured_image_url || 'https://images.unsplash.com/photo-1509391365360-2e959784a276?auto=format&fit=crop&w=800&q=80'}
                   alt={trSec2.title}
@@ -201,6 +231,16 @@ export const InitialStoriesHero: React.FC<InitialStoriesHeroProps> = ({
                   decoding="async"
                   className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                 />
+                {isVideoStory(secondaryStory2) && (
+                  <div className="absolute inset-0 bg-black/25 group-hover:bg-black/40 transition flex items-center justify-center">
+                    <div className="w-10 h-10 rounded-full bg-rose-600/95 flex items-center justify-center shadow-md border-2 border-white">
+                      <Play className="w-4 h-4 text-white fill-current ml-0.5" />
+                    </div>
+                    <span className="absolute top-1.5 left-1.5 bg-rose-700 text-white text-[8px] font-black uppercase px-1.5 py-0.5 tracking-wider rounded-xs">
+                      {secondaryStory2.video_source === 'youtube' ? 'YOUTUBE' : 'VIDEO'}
+                    </span>
+                  </div>
+                )}
               </div>
 
               {/* Ticker Tags */}

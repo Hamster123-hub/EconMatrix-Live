@@ -1,8 +1,9 @@
 import React from 'react';
 import { Article } from '../types';
 import { translateArticleData, getUIText, translateCategory } from '../utils/translations';
-import { ArrowRight, ChevronRight, Clock } from 'lucide-react';
+import { ArrowRight, ChevronRight, Clock, Play } from 'lucide-react';
 import { HorizontalAdBanner } from './HorizontalAdBanner';
+import { isVideoStory } from '../utils/videoUtils';
 
 interface HeadlineLeftThumbRightCardProps {
   article: Article;
@@ -55,6 +56,14 @@ export const HeadlineLeftThumbRightCard: React.FC<HeadlineLeftThumbRightCardProp
             </span>
           )}
 
+          {/* Video Badge */}
+          {isVideoStory(article) && (
+            <span className="bg-rose-700 text-white text-[8px] font-black uppercase px-1.5 py-0.5 tracking-wider inline-flex items-center gap-0.5">
+              <Play className="w-2.5 h-2.5 fill-current" />
+              {article.video_source === 'youtube' ? 'YOUTUBE' : 'VIDEO'}
+            </span>
+          )}
+
           {/* Lead Story Badge */}
           {article.is_lead_story && (
             <span className="bg-[#091527] text-white text-[8px] font-extrabold uppercase px-1.5 py-0.5 tracking-wider">
@@ -88,7 +97,7 @@ export const HeadlineLeftThumbRightCard: React.FC<HeadlineLeftThumbRightCardProp
 
       {/* RIGHT: Thumbnail Image */}
       {article.featured_image_url && (
-        <div className="w-28 h-20 sm:w-36 sm:h-24 md:w-44 md:h-28 overflow-hidden bg-slate-100 border border-slate-200 shrink-0 shadow-2xs">
+        <div className="w-28 h-20 sm:w-36 sm:h-24 md:w-44 md:h-28 overflow-hidden bg-slate-100 border border-slate-200 shrink-0 shadow-2xs relative">
           <img
             src={article.featured_image_url}
             alt={trArt.title}
@@ -96,6 +105,18 @@ export const HeadlineLeftThumbRightCard: React.FC<HeadlineLeftThumbRightCardProp
             decoding="async"
             className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
           />
+          {isVideoStory(article) && (
+            <div className="absolute inset-0 bg-black/25 group-hover:bg-black/40 transition flex items-center justify-center">
+              <div className="w-9 h-9 rounded-full bg-rose-600/95 flex items-center justify-center shadow-md border-2 border-white">
+                <Play className="w-4 h-4 text-white fill-current ml-0.5" />
+              </div>
+              {article.video_duration && (
+                <span className="absolute bottom-1 right-1 bg-black/85 text-white text-[9px] font-mono font-bold px-1 py-0.5 rounded-xs">
+                  {article.video_duration}
+                </span>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -35,7 +35,8 @@ import {
   Upload,
   Camera,
   Check,
-  Eye
+  Eye,
+  Lock
 } from 'lucide-react';
 
 export const EconAcademyBackendPortal: React.FC = () => {
@@ -110,6 +111,9 @@ export const EconAcademyBackendPortal: React.FC = () => {
   const [bDownloadUrl, setBDownloadUrl] = useState('');
   const [bFlipHtml5Url, setBFlipHtml5Url] = useState('');
   const [bPagesCount, setBPagesCount] = useState('191');
+  const [bIsPaidBook, setBIsPaidBook] = useState<boolean>(false);
+  const [bPriceLKR, setBPriceLKR] = useState<string>('3500');
+  const [bAllowDownload, setBAllowDownload] = useState<boolean>(false);
   const [bDescription, setBDescription] = useState('');
   const [bWordContent, setBWordContent] = useState('');
   const [bPages, setBPages] = useState<BookPage[]>([]);
@@ -197,15 +201,18 @@ export const EconAcademyBackendPortal: React.FC = () => {
     setEditingBookId(null);
     setBTitle('');
     setBAuthor('');
-    setBPublishedYear('2025');
+    setBPublishedYear('2026');
     setBCategory('Central Banking & Monetary Policy');
     setBCoverUrl('https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&w=800&q=80');
     setBDownloadUrl('');
     setBFlipHtml5Url('');
+    setBIsPaidBook(false);
+    setBPriceLKR('3500');
+    setBAllowDownload(false);
     setBDescription('');
     setBWordContent('');
     setBPages([]);
-    setBPagesCount('0');
+    setBPagesCount('150');
     setBActivePreviewPage(1);
     setShowAddBookModal(true);
   };
@@ -214,12 +221,16 @@ export const EconAcademyBackendPortal: React.FC = () => {
     setEditingBookId(b.id);
     setBTitle(b.title);
     setBAuthor(b.author || '');
-    setBPublishedYear(b.publishedYear || '2025');
+    setBPublishedYear(b.publishedYear || '2026');
     setBCategory(b.category || 'Central Banking & Monetary Policy');
     setBCoverUrl(b.coverUrl || '');
     setBDownloadUrl(b.downloadUrl || '');
     setBFlipHtml5Url(b.flipHtml5Url || (b.readOnlineUrl?.includes('fliphtml5.com') ? b.readOnlineUrl : ''));
     setBPagesCount(String(b.pagesCount || 191));
+    const isPaid = Boolean(b.isPaidBook || b.id === 'book-ranul-001' || b.title.toLowerCase().includes('tragic mis-fortune'));
+    setBIsPaidBook(isPaid);
+    setBPriceLKR(String(b.priceLKR || 3500));
+    setBAllowDownload(isPaid ? Boolean(b.allowDownload === true) : b.allowDownload !== false);
     setBDescription(b.description || '');
     setBWordContent(b.fullRawText || b.description || '');
     if (b.pages && b.pages.length > 0) {
@@ -413,7 +424,7 @@ export const EconAcademyBackendPortal: React.FC = () => {
         fetch('/api/econ-courses').then(r => r.json()).catch(() => ({ success: false })),
         fetch('/api/econ-articles').then(r => r.json()).catch(() => ({ success: false })),
         fetch('/api/econ-media').then(r => r.json()).catch(() => ({ success: false })),
-        fetch('/api/econ-books').then(r => r.json()).catch(() => ({ success: false })),
+        fetch('/api/econ-books?admin=true').then(r => r.json()).catch(() => ({ success: false })),
         fetch('/api/econ-writers').then(r => r.json()).catch(() => ({ success: false })),
         fetch('/api/publishing/submissions').then(r => r.json()).catch(() => ({ success: false })),
         fetch('/api/tuition/receipts').then(r => r.json()).catch(() => ({ success: false })),
@@ -433,7 +444,6 @@ export const EconAcademyBackendPortal: React.FC = () => {
       }
       if (resB?.success && Array.isArray(resB.books)) {
         setBooks(resB.books);
-        safeSetStorage('econ_books', resB.books);
       }
       if (resF?.success && Array.isArray(resF.writers)) {
         setFaculty(resF.writers);
@@ -635,9 +645,17 @@ export const EconAcademyBackendPortal: React.FC = () => {
 
     const calculatedCount = finalPages.length > 0 ? finalPages.length : (Number(bPagesCount) || 191);
 
+    const trimmedFlipUrl = bFlipHtml5Url.trim();
+    if (bIsPaidBook && !trimmedFlipUrl && finalPages.length === 0) {
+      alert('Please paste your FlipHTML5 3D Flipbook URL (e.g. https://online.fliphtml5.com/...) for this paid book.');
+      return;
+    }
+
     try {
       const url = '/api/econ-books/publish';
       const method = 'POST';
+      const numericPrice = bIsPaidBook ? (Number(bPriceLKR) > 0 ? Number(bPriceLKR) : 3500) : 0;
+      const allowDl = bIsPaidBook ? bAllowDownload : true;
       const res = await fetch(url, {
         method,
         headers: { 'Content-Type': 'application/json' },
@@ -648,10 +666,14 @@ export const EconAcademyBackendPortal: React.FC = () => {
           publishedYear: bPublishedYear || '2026',
           category: bCategory || 'Monetary Economics',
           coverUrl: bCoverUrl,
-          downloadUrl: bDownloadUrl,
-          flipHtml5Url: bFlipHtml5Url.trim() || undefined,
-          readOnlineUrl: bFlipHtml5Url.trim() || bDownloadUrl || '#',
+          downloadUrl: bIsPaidBook && !allowDl ? '' : bDownloadUrl,
+          flipHtml5Url: trimmedFlipUrl || undefined,
+          readOnlineUrl: trimmedFlipUrl || (bIsPaidBook && !allowDl ? '' : bDownloadUrl) || '#',
+          fileFormat: trimmedFlipUrl ? '3D FlipHTML5' : 'PDF',
           pagesCount: calculatedCount,
+          isPaidBook: bIsPaidBook,
+          priceLKR: numericPrice,
+          allowDownload: allowDl,
           description: bDescription || bTitle,
           pages: finalPages,
           fullRawText: bWordContent,
@@ -669,16 +691,24 @@ export const EconAcademyBackendPortal: React.FC = () => {
         throw new Error(`Server returned unexpected response (status ${res.status}): ${text.replace(/<[^>]+>/g, '').trim().slice(0, 150)}`);
       }
       if (res.ok && data.success) {
-        alert(editingBookId ? `✓ Book / Textbook Updated!\n"${bTitle}" (${calculatedCount} Pages) changes saved successfully.` : `🎉 Book / Textbook Published Live!\n"${bTitle}" (${calculatedCount} Pages) is now readable in book flipbook format!`);
+        alert(
+          editingBookId
+            ? `✓ Book / Textbook Updated!\n"${bTitle}" (${bIsPaidBook ? `Paid: Rs. ${numericPrice.toLocaleString()} LKR` : 'Free Access'}) changes saved successfully.`
+            : `🎉 Book Published Live on Econ Academy!\n"${bTitle}" (${bIsPaidBook ? `Paid Access: Rs. ${numericPrice.toLocaleString()} LKR` : 'Free Open Access'}${trimmedFlipUrl ? ' • 3D FlipHTML5 Linked' : ''})`
+        );
         setShowAddBookModal(false);
         setEditingBookId(null);
         setBTitle('');
         setBDownloadUrl('');
         setBFlipHtml5Url('');
+        setBIsPaidBook(false);
+        setBPriceLKR('3500');
+        setBAllowDownload(false);
         setBDescription('');
         setBWordContent('');
         setBPages([]);
         loadAllData();
+        window.dispatchEvent(new Event('econ_books_updated'));
       } else {
         alert('Error publishing book: ' + (data.error || data.message || `Server error (${res.status})`));
       }
@@ -1494,7 +1524,24 @@ export const EconAcademyBackendPortal: React.FC = () => {
                     </td>
 
                     <td className="p-3">
-                      <p className="font-bold text-white text-sm hover:text-purple-300 transition">{b.title}</p>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="font-bold text-white text-sm hover:text-purple-300 transition">{b.title}</p>
+                        {b.isPaidBook ? (
+                          <span className="bg-amber-500/20 text-amber-300 border border-amber-500/40 font-mono text-[9px] font-bold uppercase px-1.5 py-0.5 rounded flex items-center gap-1">
+                            <Lock className="w-2.5 h-2.5" />
+                            <span>Paid • Rs. {(b.priceLKR || 3500).toLocaleString()}</span>
+                          </span>
+                        ) : (
+                          <span className="bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono text-[9px] font-bold uppercase px-1.5 py-0.5 rounded">
+                            Free
+                          </span>
+                        )}
+                        {(b.flipHtml5Url || b.readOnlineUrl?.includes('fliphtml5.com')) && (
+                          <span className="bg-purple-500/20 text-purple-200 border border-purple-400/40 font-mono text-[9px] font-bold uppercase px-1.5 py-0.5 rounded">
+                            3D FlipHTML5
+                          </span>
+                        )}
+                      </div>
                       <p className="text-[11px] text-slate-400 font-mono mt-0.5">ID: {b.id} • {b.publishedYear || '2026'} • {b.fileFormat || 'PDF'}</p>
                     </td>
 
@@ -2252,7 +2299,7 @@ export const EconAcademyBackendPortal: React.FC = () => {
               <div className="flex items-center gap-2">
                 <BookOpen className="w-5 h-5 text-purple-400" />
                 <h3 className="font-black text-sm uppercase text-purple-200">
-                  {editingBookId ? 'Edit Book / Manuscript Treatise' : 'Backend Publishing: Free Books & Textbooks (Word Copy / Paste Box)'}
+                  {editingBookId ? 'Edit Book / Paid Monograph Treatise' : 'Backend Publishing: Books, Textbooks & Paid FlipHTML5 Monographs'}
                 </h3>
               </div>
               <button
@@ -2312,6 +2359,18 @@ export const EconAcademyBackendPortal: React.FC = () => {
                     />
                   </div>
 
+                  <div className="space-y-1">
+                    <label className="font-bold text-slate-300 uppercase text-[10px]">Total Pages</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={bPagesCount}
+                      onChange={(e) => setBPagesCount(e.target.value)}
+                      placeholder="e.g. 191"
+                      className="w-full bg-slate-900 border border-slate-700 p-2 text-white outline-none focus:border-purple-400 font-mono text-xs"
+                    />
+                  </div>
+
                   <div className="space-y-1 sm:col-span-2">
                     <label className="font-bold text-slate-300 uppercase text-[10px] flex items-center justify-between">
                       <span>Book Front Cover / Thumbnail Image</span>
@@ -2354,22 +2413,105 @@ export const EconAcademyBackendPortal: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="space-y-1 sm:col-span-2">
-                    <label className="font-bold text-slate-300 uppercase text-[10px]">PDF Download Link (Optional)</label>
-                    <input
-                      type="url"
-                      value={bDownloadUrl}
-                      onChange={(e) => setBDownloadUrl(e.target.value)}
-                      placeholder="https://.../textbook.pdf (Optional direct PDF download link)"
-                      className="w-full bg-slate-900 border border-slate-700 p-2 text-white outline-none focus:border-purple-400 font-mono text-[11px]"
-                    />
+                  {/* Access Tier & Pricing Controls */}
+                  <div className="sm:col-span-2 lg:col-span-4 bg-amber-950/30 border border-amber-500/40 p-3.5 rounded space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Lock className="w-4 h-4 text-amber-400" />
+                        <span className="font-extrabold text-amber-200 uppercase text-[11px] tracking-wider">
+                          Access Mode & Pricing (Free vs. Paid Access Monograph)
+                        </span>
+                      </div>
+                      <div className="inline-flex rounded overflow-hidden border border-slate-700">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBIsPaidBook(false);
+                            setBAllowDownload(true);
+                          }}
+                          className={`px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-wider cursor-pointer transition ${
+                            !bIsPaidBook
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-slate-900 text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          Free Open Access
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBIsPaidBook(true);
+                            setBAllowDownload(false);
+                          }}
+                          className={`px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-wider cursor-pointer transition flex items-center gap-1 ${
+                            bIsPaidBook
+                              ? 'bg-amber-500 text-slate-950'
+                              : 'bg-slate-900 text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          <Lock className="w-3 h-3" />
+                          <span>Paid Access Book</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {bIsPaidBook && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-amber-500/20">
+                        <div className="space-y-1">
+                          <label className="font-bold text-amber-200 uppercase text-[10px]">
+                            One-Time License Price (LKR) *
+                          </label>
+                          <div className="relative">
+                            <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-amber-400 font-mono font-bold text-xs">Rs.</span>
+                            <input
+                              type="number"
+                              min={100}
+                              step={50}
+                              required={bIsPaidBook}
+                              value={bPriceLKR}
+                              onChange={(e) => setBPriceLKR(e.target.value)}
+                              placeholder="3500"
+                              className="w-full bg-slate-900 border border-amber-500/50 pl-9 pr-12 py-2 text-amber-300 font-mono font-bold outline-none focus:border-amber-400 text-xs"
+                            />
+                            <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 font-mono text-[10px]">LKR</span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2.5 bg-slate-900/80 border border-slate-800 p-2.5 rounded">
+                          <input
+                            id="drm-protect-toggle"
+                            type="checkbox"
+                            checked={!bAllowDownload}
+                            onChange={(e) => setBAllowDownload(!e.target.checked)}
+                            className="w-4 h-4 accent-amber-500 cursor-pointer"
+                          />
+                          <label htmlFor="drm-protect-toggle" className="text-[11px] text-slate-300 cursor-pointer leading-snug">
+                            <strong className="text-amber-300 block">DRM Protection (In-Browser Streaming Only)</strong>
+                            Disables PDF download; buyers read exclusively inside the 3D FlipHTML5 reader after checkout.
+                          </label>
+                        </div>
+                      </div>
+                    )}
                   </div>
 
-                  <div className="space-y-1.5 sm:col-span-2 bg-purple-950/40 border border-purple-500/40 p-3 rounded">
+                  {(!bIsPaidBook || bAllowDownload) && (
+                    <div className="space-y-1 sm:col-span-2">
+                      <label className="font-bold text-slate-300 uppercase text-[10px]">PDF Download Link (Optional)</label>
+                      <input
+                        type="url"
+                        value={bDownloadUrl}
+                        onChange={(e) => setBDownloadUrl(e.target.value)}
+                        placeholder="https://.../textbook.pdf (Optional direct PDF download link)"
+                        className="w-full bg-slate-900 border border-slate-700 p-2 text-white outline-none focus:border-purple-400 font-mono text-[11px]"
+                      />
+                    </div>
+                  )}
+
+                  <div className={`space-y-1.5 ${(!bIsPaidBook || bAllowDownload) ? 'sm:col-span-2' : 'sm:col-span-2 lg:col-span-4'} bg-purple-950/40 border border-purple-500/40 p-3 rounded`}>
                     <label className="font-bold text-purple-200 uppercase text-[10px] flex items-center justify-between">
                       <span className="flex items-center gap-1.5">
                         <BookOpen className="w-3.5 h-3.5 text-amber-400" />
-                        <span>FlipHTML5 3D Interactive Flipbook Link (Recommended)</span>
+                        <span>FlipHTML5 3D Interactive Flipbook Link {bIsPaidBook ? '(Required for Paid 3D Reader)' : '(Recommended)'}</span>
                       </span>
                       <span className="text-amber-400 font-mono text-[9px] font-bold">online.fliphtml5.com</span>
                     </label>
@@ -2384,11 +2526,11 @@ export const EconAcademyBackendPortal: React.FC = () => {
                         }
                         setBFlipHtml5Url(val);
                       }}
-                      placeholder="https://online.fliphtml5.com/your-username/book-code/ (or paste entire FlipHTML5 embed code)"
+                      placeholder="https://online.fliphtml5.com/your-username/book-code/ (or paste entire FlipHTML5 iframe embed code)"
                       className="w-full bg-slate-900 border border-purple-500/50 p-2 text-white outline-none focus:border-amber-400 font-mono text-xs rounded-xs"
                     />
                     <p className="text-[10px] text-purple-300/80 leading-relaxed">
-                      💡 <strong>How to get this:</strong> Upload your PDF on <a href="https://fliphtml5.com" target="_blank" rel="noreferrer" className="text-amber-400 underline font-semibold">FlipHTML5.com</a>, click <em>Share</em> or <em>Embed</em>, copy the link (e.g., <code>https://online.fliphtml5.com/.../...</code>) and paste it here. Your readers will immediately be able to read this book in full 3D flipbook mode!
+                      💡 <strong>How to get this:</strong> Upload your PDF on <a href="https://fliphtml5.com" target="_blank" rel="noreferrer" className="text-amber-400 underline font-semibold">FlipHTML5.com</a>, click <em>Share</em> or <em>Embed</em>, copy the link (e.g., <code>https://online.fliphtml5.com/.../...</code>) or full <code>&lt;iframe&gt;</code> embed snippet and paste it here. The URL is extracted automatically.
                     </p>
                   </div>
                 </div>

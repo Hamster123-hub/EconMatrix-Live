@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   X, Lock, ShieldCheck, CheckCircle2, CreditCard, QrCode, Building, 
   ArrowRight, Sparkles, BookOpen, AlertCircle, RefreshCw, KeyRound, 
@@ -13,6 +13,7 @@ interface BookCheckoutModalProps {
   book: EconBook;
   onSuccess: (purchase: any) => void;
   onViewTableOfContents?: () => void;
+  initialTab?: 'checkout' | 'restore';
 }
 
 export const BookCheckoutModal: React.FC<BookCheckoutModalProps> = ({
@@ -21,8 +22,9 @@ export const BookCheckoutModal: React.FC<BookCheckoutModalProps> = ({
   book,
   onSuccess,
   onViewTableOfContents,
+  initialTab = 'checkout',
 }) => {
-  const [activeTab, setActiveTab] = useState<'checkout' | 'restore'>('checkout');
+  const [activeTab, setActiveTab] = useState<'checkout' | 'restore'>(initialTab);
   const [paymentGateway, setPaymentGateway] = useState<'card' | 'lanka_qr' | 'bank_transfer'>('card');
   
   // Checkout form fields
@@ -42,6 +44,15 @@ export const BookCheckoutModal: React.FC<BookCheckoutModalProps> = ({
   const [restoreEmailOrCode, setRestoreEmailOrCode] = useState('');
   const [restoreProcessing, setRestoreProcessing] = useState(false);
   const [restoreMessage, setRestoreMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setActiveTab(initialTab);
+      setPurchaseSuccessData(null);
+      setErrorMessage('');
+      setRestoreMessage(null);
+    }
+  }, [isOpen, initialTab, book.id]);
 
   if (!isOpen) return null;
 
@@ -79,34 +90,19 @@ export const BookCheckoutModal: React.FC<BookCheckoutModalProps> = ({
       });
 
       const data = await res.json();
-      if (data.success && data.purchase) {
-        // Record purchase locally
-        recordBookPurchase(data.purchase);
-        setPurchaseSuccessData(data);
-        onSuccess(data.purchase);
+      if (res.ok && data.success && data.purchase) {
+        const verifiedPurchase = {
+          ...data.purchase,
+          flipHtml5Url: data.flipHtml5Url || data.purchase.flipHtml5Url,
+        };
+        recordBookPurchase(verifiedPurchase);
+        setPurchaseSuccessData({ ...data, purchase: verifiedPurchase });
+        onSuccess(verifiedPurchase);
       } else {
         setErrorMessage(data.error || 'Payment gateway returned an authorization failure. Please retry.');
       }
     } catch {
-      // Offline / fallback simulation guarantee
-      const fallbackCode = `BK-PERMIT-${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
-      const fallbackPurchase = {
-        id: `PURCHASE-${Date.now()}`,
-        bookId: book.id,
-        bookTitle: book.title,
-        customerName: customerName.trim(),
-        customerEmail: customerEmail.trim(),
-        customerPhone: customerPhone.trim(),
-        amountLKR: bookPrice,
-        paymentMethod: 'PayHere Gateway (Visa/MasterCard)',
-        accessCode: fallbackCode,
-        invoiceNumber: `INV-BK-${Date.now().toString().slice(-6)}`,
-        purchasedAt: new Date().toISOString(),
-        status: 'PAID_CONFIRMED' as const,
-      };
-      recordBookPurchase(fallbackPurchase);
-      setPurchaseSuccessData({ success: true, purchase: fallbackPurchase, accessCode: fallbackCode });
-      onSuccess(fallbackPurchase);
+      setErrorMessage('Unable to reach the payment verification server right now. Please check your connection and try again.');
     } finally {
       setIsProcessing(false);
     }
@@ -130,13 +126,17 @@ export const BookCheckoutModal: React.FC<BookCheckoutModalProps> = ({
       const data = await res.json();
 
       if (data.success && data.verified && data.purchase) {
-        recordBookPurchase(data.purchase);
+        const verifiedPurchase = {
+          ...data.purchase,
+          flipHtml5Url: data.flipHtml5Url || data.purchase.flipHtml5Url,
+        };
+        recordBookPurchase(verifiedPurchase);
         setRestoreMessage({
           type: 'success',
-          text: `✓ Purchase verified! Welcome back, ${data.purchase.customerName}. Full access unlocked.`
+          text: `✓ Purchase verified! Welcome back, ${verifiedPurchase.customerName}. Full access unlocked.`
         });
         setTimeout(() => {
-          onSuccess(data.purchase);
+          onSuccess(verifiedPurchase);
           onClose();
         }, 1200);
       } else {
@@ -232,7 +232,7 @@ export const BookCheckoutModal: React.FC<BookCheckoutModalProps> = ({
               <div className="bg-slate-950/80 border border-amber-500/30 rounded-lg p-3 text-[11px] font-mono text-amber-200/90 text-left max-w-md mx-auto flex items-start gap-2">
                 <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                 <p>
-                  <strong>Protected Online Streaming Edition:</strong> You can read the entire 191-page book at any time on your laptop, tablet, or phone within the web reader. Local PDF file downloading is disabled by the author to prevent unauthorized redistribution.
+                  <strong>Protected Online Streaming Edition:</strong> You can read the entire {book.pagesCount ? `${book.pagesCount}-page ` : ''}book at any time on your laptop, tablet, or phone within the web reader. Local PDF file downloading is disabled by the author to prevent unauthorized redistribution.
                 </p>
               </div>
 
@@ -261,17 +261,17 @@ export const BookCheckoutModal: React.FC<BookCheckoutModalProps> = ({
                 <div className="space-y-1.5 flex-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-[10px] font-mono bg-amber-500/10 border border-amber-500/30 text-amber-400 px-2 py-0.5 rounded uppercase font-bold">
-                      191 Pages • 18 Chapters
+                      {book.pagesCount ? `${book.pagesCount} Pages` : 'Full Edition'}{isTragic ? ' • 18 Chapters' : ''}
                     </span>
                     <span className="text-[10px] font-mono bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 px-2 py-0.5 rounded uppercase font-bold">
-                      3D FlipHTML5
+                      {book.fileFormat || '3D FlipHTML5'}
                     </span>
                   </div>
                   <h3 className="font-serif font-black text-sm sm:text-base text-white truncate">
                     {book.title}
                   </h3>
                   <p className="text-xs text-slate-400 font-mono">
-                    By <strong className="text-white">{authorName}</strong> | Revised Edition (2025)
+                    By <strong className="text-white">{authorName}</strong> | Edition ({book.publishedYear || '2026'})
                   </p>
                   <div className="flex items-center gap-2 pt-0.5">
                     <span className="text-xs text-slate-400">Monograph Price:</span>
@@ -294,7 +294,7 @@ export const BookCheckoutModal: React.FC<BookCheckoutModalProps> = ({
                   }`}
                 >
                   <CreditCard className="w-3.5 h-3.5" />
-                  <span>Instant Payment (Rs 3,500)</span>
+                  <span>Instant Payment (Rs. {bookPrice.toLocaleString()})</span>
                 </button>
 
                 <button

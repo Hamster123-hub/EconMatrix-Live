@@ -13,6 +13,7 @@ export interface BookPurchaseRecord {
   invoiceNumber?: string;
   purchasedAt: string;
   status: 'PAID_CONFIRMED' | 'PENDING' | 'CANCELLED';
+  flipHtml5Url?: string;
 }
 
 const STORAGE_PREFIX = 'econ_book_access_';
@@ -56,6 +57,14 @@ export function getBookPurchase(bookId: string): BookPurchaseRecord | null {
     if (stored) {
       return JSON.parse(stored);
     }
+    const allPurchases = localStorage.getItem('econ_all_book_purchases');
+    if (allPurchases) {
+      const list: BookPurchaseRecord[] = JSON.parse(allPurchases);
+      if (Array.isArray(list)) {
+        const match = list.find(p => p.bookId === bookId && p.status === 'PAID_CONFIRMED');
+        if (match) return match;
+      }
+    }
   } catch (e) {
     console.warn('Error reading book purchase details:', e);
   }
@@ -63,7 +72,15 @@ export function getBookPurchase(bookId: string): BookPurchaseRecord | null {
 }
 
 /**
- * Store a verified purchase record locally
+ * Retrieve unlocked FlipHTML5 URL cached on a verified purchase record
+ */
+export function getUnlockedFlipUrl(bookId: string): string | null {
+  const rec = getBookPurchase(bookId);
+  return rec?.flipHtml5Url || null;
+}
+
+/**
+ * Store a verified purchase record locally and notify listeners
  */
 export function recordBookPurchase(record: BookPurchaseRecord): void {
   if (!record || !record.bookId) return;
@@ -78,6 +95,10 @@ export function recordBookPurchase(record: BookPurchaseRecord): void {
     list = list.filter(p => p.id !== record.id && p.accessCode !== record.accessCode);
     list.unshift(record);
     localStorage.setItem('econ_all_book_purchases', JSON.stringify(list));
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('econ_book_purchase_updated', { detail: { bookId: record.bookId } }));
+    }
   } catch (e) {
     console.warn('Error saving book purchase record:', e);
   }

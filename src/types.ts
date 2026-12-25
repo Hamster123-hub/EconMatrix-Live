@@ -141,6 +141,13 @@ export interface Article {
   gallery?: string[];
   last_edited_by?: string;
   last_edited_at?: string;
+  // Video & YouTube Dispatch Support (Unified Articles + Videos on News Page)
+  content_type?: 'article' | 'video';
+  video_url?: string;
+  video_embed_url?: string;
+  video_source?: 'youtube' | 'upload' | 'external';
+  video_duration?: string;
+  video_caption?: string;
 }
 
 export interface StockTicker {

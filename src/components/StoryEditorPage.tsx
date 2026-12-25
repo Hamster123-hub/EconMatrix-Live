@@ -29,11 +29,17 @@ import {
   UploadCloud,
   Link2,
   Bold,
-  Italic
+  Italic,
+  Video,
+  Youtube,
+  Trash2,
+  Play
 } from 'lucide-react';
 import { FormattedText } from './FormattedText';
 import { HyperlinkModal } from './HyperlinkModal';
 import { RichArticleEditor } from './RichArticleEditor';
+import { VideoPlayerBox } from './VideoPlayerBox';
+import { parseVideoInput } from '../utils/videoUtils';
 
 interface StoryEditorPageProps {
   article: any;
@@ -60,6 +66,22 @@ export const StoryEditorPage: React.FC<StoryEditorPageProps> = ({
   const [imageUrl, setImageUrl] = useState(article.featured_image_url || '');
   const [imageCaption, setImageCaption] = useState(article.image_caption || '');
   const [localMediaAssets, setLocalMediaAssets] = useState<MediaAsset[]>(mediaAssets || []);
+
+  // Video & YouTube Fields
+  const [contentType, setContentType] = useState<'article' | 'video'>(
+    article.content_type === 'video' ? 'video' : 'article'
+  );
+  const [videoUrl, setVideoUrl] = useState(article.video_url || article.video_embed_url || '');
+  const [videoSource, setVideoSource] = useState<'youtube' | 'upload' | 'external'>(
+    article.video_source || (article.video_url?.startsWith('/uploads/') ? 'upload' : 'youtube')
+  );
+  const [videoDuration, setVideoDuration] = useState(article.video_duration || '');
+  const [videoCaption, setVideoCaption] = useState(article.video_caption || '');
+  const [videoInputMode, setVideoInputMode] = useState<'youtube' | 'upload'>(
+    article.video_source === 'upload' || article.video_url?.startsWith('/uploads/') ? 'upload' : 'youtube'
+  );
+  const [isUploadingVideo, setIsUploadingVideo] = useState(false);
+  const [videoUploadMessage, setVideoUploadMessage] = useState('');
 
   const fetchMediaAssets = async () => {
     try {
@@ -150,6 +172,50 @@ export const StoryEditorPage: React.FC<StoryEditorPageProps> = ({
     } catch {
       alert('Network error while uploading image');
       setIsUploadingImage(false);
+    }
+  };
+
+  const handleStoryVideoFileUpload = async (file: File) => {
+    const ext = file.name.split('.').pop()?.toLowerCase() || '';
+    const allowed = ['mp4', 'webm', 'mov', 'm4v', 'ogg', 'ogv'];
+    if (!file.type.startsWith('video/') && !allowed.includes(ext)) {
+      alert('Please select a valid video file (MP4, WebM, MOV, M4V, or OGG).');
+      return;
+    }
+    if (file.size > 150 * 1024 * 1024) {
+      alert('Video file exceeds 150 MB limit. For larger videos, upload to YouTube and paste the YouTube link.');
+      return;
+    }
+    setIsUploadingVideo(true);
+    setVideoUploadMessage('Uploading video file to Econ Matrix server...');
+    try {
+      const qs = new URLSearchParams({
+        fileName: file.name,
+        title: title || file.name.replace(/\.[^/.]+$/, ''),
+        category: category || 'VIDEO',
+      });
+      const res = await fetch(`/api/media/upload-video?${qs.toString()}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': file.type || 'video/mp4',
+        },
+        body: file,
+      });
+      const data = await res.json();
+      if (data.success && data.url) {
+        setVideoUrl(data.url);
+        setVideoSource('upload');
+        setVideoUploadMessage(`Uploaded ${file.name} (${data.fileSize})`);
+        setHasUnsavedChanges(true);
+      } else {
+        setVideoUploadMessage('');
+        alert(data.error || 'Failed to upload video file.');
+      }
+    } catch {
+      setVideoUploadMessage('');
+      alert('Network error while uploading video file.');
+    } finally {
+      setIsUploadingVideo(false);
     }
   };
 
@@ -337,6 +403,8 @@ export const StoryEditorPage: React.FC<StoryEditorPageProps> = ({
       };
     }
 
+    const parsedVid = videoUrl.trim() ? parseVideoInput(videoUrl.trim()) : null;
+
     try {
       const res = await fetch('/api/admin/update-story', {
         method: 'POST',
@@ -347,7 +415,7 @@ export const StoryEditorPage: React.FC<StoryEditorPageProps> = ({
           deck: deck.trim(),
           body: body.trim(),
           primary_category: category,
-          featured_image_url: imageUrl.trim(),
+          featured_image_url: imageUrl.trim() || parsedVid?.thumbnailUrl || '',
           image_caption: imageCaption.trim(),
           reading_time_minutes: readingTime || suggestedReadingTime,
           placement,
@@ -359,6 +427,12 @@ export const StoryEditorPage: React.FC<StoryEditorPageProps> = ({
           author_name: authorName.trim(),
           translations: Object.keys(translationsPayload).length > 0 ? translationsPayload : undefined,
           editor_name: editorName,
+          content_type: contentType,
+          video_url: videoUrl.trim(),
+          video_embed_url: parsedVid?.isValid ? parsedVid.embedUrl : '',
+          video_source: parsedVid?.isValid ? (parsedVid.source || videoSource) : undefined,
+          video_duration: videoDuration.trim(),
+          video_caption: videoCaption.trim(),
         }),
       });
 
@@ -732,6 +806,183 @@ export const StoryEditorPage: React.FC<StoryEditorPageProps> = ({
                     className="w-full text-xs bg-slate-50 border border-slate-300 p-2 focus:bg-white focus:border-[#0284C7] outline-none"
                   />
                 </div>
+              </div>
+
+              {/* VIDEO & YOUTUBE BROADCAST SETTINGS CARD */}
+              <div className="bg-white border-2 border-[#0B1E36]/20 p-5 shadow-xs space-y-3.5 rounded-xs">
+                <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                  <div className="flex items-center gap-1.5">
+                    <Youtube className="w-4 h-4 text-rose-600" />
+                    <span className="font-black text-xs uppercase tracking-wider text-[#0B1E36]">
+                      Video / YouTube Dispatch
+                    </span>
+                  </div>
+                  <select
+                    value={contentType}
+                    onChange={(e) => {
+                      setContentType(e.target.value as 'article' | 'video');
+                      setHasUnsavedChanges(true);
+                    }}
+                    className="text-[10px] font-black uppercase bg-slate-100 border border-slate-300 px-2 py-1 rounded-xs text-[#0B1E36] cursor-pointer"
+                  >
+                    <option value="article">Written Article</option>
+                    <option value="video">Video Broadcast</option>
+                  </select>
+                </div>
+
+                {/* Toggle YouTube Link vs Direct Video Upload */}
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setVideoInputMode('youtube')}
+                    className={`py-1.5 px-2 text-[11px] font-extrabold uppercase flex items-center justify-center gap-1 border rounded-xs cursor-pointer transition ${
+                      videoInputMode === 'youtube'
+                        ? 'bg-rose-600 text-white border-rose-700'
+                        : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Youtube className="w-3.5 h-3.5" />
+                    <span>YouTube Link</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVideoInputMode('upload')}
+                    className={`py-1.5 px-2 text-[11px] font-extrabold uppercase flex items-center justify-center gap-1 border rounded-xs cursor-pointer transition ${
+                      videoInputMode === 'upload'
+                        ? 'bg-[#0284C7] text-white border-sky-700'
+                        : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100'
+                    }`}
+                  >
+                    <UploadCloud className="w-3.5 h-3.5" />
+                    <span>Upload Video</span>
+                  </button>
+                </div>
+
+                {videoInputMode === 'youtube' ? (
+                  <div className="space-y-2">
+                    <label className="block text-[11px] font-bold uppercase text-slate-700">
+                      YouTube URL or Embed Code
+                    </label>
+                    <input
+                      type="text"
+                      value={videoUrl}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setVideoUrl(val);
+                        setHasUnsavedChanges(true);
+                        const parsed = parseVideoInput(val);
+                        if (parsed.isValid) {
+                          setVideoSource(parsed.source || 'youtube');
+                          if (!imageUrl.trim() && parsed.thumbnailUrl) {
+                            setImageUrl(parsed.thumbnailUrl);
+                          }
+                        }
+                      }}
+                      placeholder="https://www.youtube.com/watch?v=... or youtu.be/... or <iframe>"
+                      className="w-full bg-slate-50 border border-slate-300 p-2 text-xs text-slate-900 focus:bg-white focus:border-rose-500 outline-none"
+                    />
+                    {parseVideoInput(videoUrl).thumbnailUrl && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const thumb = parseVideoInput(videoUrl).thumbnailUrl;
+                          if (thumb) setImageUrl(thumb);
+                        }}
+                        className="text-[11px] font-bold text-[#0284C7] hover:underline cursor-pointer"
+                      >
+                        Use YouTube Thumbnail as Cover Image
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <label className="w-full flex flex-col items-center justify-center gap-1.5 p-3 border-2 border-dashed border-sky-300 bg-sky-50/60 hover:bg-sky-50 rounded-xs cursor-pointer transition text-center">
+                      {isUploadingVideo ? (
+                        <Loader2 className="w-5 h-5 text-[#0284C7] animate-spin" />
+                      ) : (
+                        <Video className="w-5 h-5 text-[#0284C7]" />
+                      )}
+                      <span className="text-xs font-extrabold text-[#0B1E36]">
+                        {isUploadingVideo ? 'Uploading Video...' : 'Choose MP4 / WebM / MOV File'}
+                      </span>
+                      <span className="text-[10px] text-slate-500">Max 150 MB • Streams directly to Econ Matrix</span>
+                      <input
+                        type="file"
+                        accept="video/mp4,video/webm,video/quicktime,video/ogg,.mp4,.webm,.mov,.m4v,.ogg"
+                        className="hidden"
+                        disabled={isUploadingVideo}
+                        onChange={(e) => {
+                          if (e.target.files && e.target.files[0]) {
+                            handleStoryVideoFileUpload(e.target.files[0]);
+                          }
+                        }}
+                      />
+                    </label>
+                    {videoUploadMessage && (
+                      <p className="text-[11px] font-bold text-emerald-700">{videoUploadMessage}</p>
+                    )}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                      Duration (e.g. 12:40)
+                    </label>
+                    <input
+                      type="text"
+                      value={videoDuration}
+                      onChange={(e) => {
+                        setVideoDuration(e.target.value);
+                        setHasUnsavedChanges(true);
+                      }}
+                      placeholder="10:30"
+                      className="w-full bg-slate-50 border border-slate-300 p-1.5 text-xs text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">
+                      Video Caption
+                    </label>
+                    <input
+                      type="text"
+                      value={videoCaption}
+                      onChange={(e) => {
+                        setVideoCaption(e.target.value);
+                        setHasUnsavedChanges(true);
+                      }}
+                      placeholder="Broadcast credit / notes"
+                      className="w-full bg-slate-50 border border-slate-300 p-1.5 text-xs text-slate-900"
+                    />
+                  </div>
+                </div>
+
+                {videoUrl.trim() && parseVideoInput(videoUrl).isValid && (
+                  <div className="space-y-2 pt-1">
+                    <VideoPlayerBox
+                      videoUrl={videoUrl}
+                      videoSource={videoSource}
+                      posterUrl={imageUrl}
+                      title={title || 'Video Preview'}
+                      duration={videoDuration}
+                      compact
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVideoUrl('');
+                        setVideoDuration('');
+                        setVideoCaption('');
+                        setContentType('article');
+                        setHasUnsavedChanges(true);
+                      }}
+                      className="w-full py-1.5 text-[11px] font-bold uppercase text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xs flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Remove Video Attachment</span>
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* MIDDLE STORY IMAGES STATUS CARD */}
@@ -1142,16 +1393,27 @@ export const StoryEditorPage: React.FC<StoryEditorPageProps> = ({
                   </div>
                 </div>
 
-                {/* Hero Image */}
-                {imageUrl && (
-                  <div className="space-y-2">
-                    <div className="w-full h-64 sm:h-96 bg-slate-100 overflow-hidden">
-                      <img src={imageUrl} alt={title} className="w-full h-full object-cover" />
+                {/* Video Player (if attached) */}
+                {videoUrl.trim() && parseVideoInput(videoUrl).isValid ? (
+                  <VideoPlayerBox
+                    videoUrl={videoUrl}
+                    videoSource={videoSource}
+                    posterUrl={imageUrl}
+                    title={title}
+                    caption={videoCaption}
+                    duration={videoDuration}
+                  />
+                ) : (
+                  imageUrl && (
+                    <div className="space-y-2">
+                      <div className="w-full h-64 sm:h-96 bg-slate-100 overflow-hidden">
+                        <img src={imageUrl} alt={title} className="w-full h-full object-cover" />
+                      </div>
+                      {imageCaption && (
+                        <p className="text-xs text-slate-500 italic text-center">{imageCaption}</p>
+                      )}
                     </div>
-                    {imageCaption && (
-                      <p className="text-xs text-slate-500 italic text-center">{imageCaption}</p>
-                    )}
-                  </div>
+                  )
                 )}
 
                 {/* Article Body */}

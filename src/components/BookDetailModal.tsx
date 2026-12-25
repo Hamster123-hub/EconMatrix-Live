@@ -6,7 +6,7 @@ import {
   Download, Eye, Award, FileText, Globe, ExternalLink, Info, AlertTriangle,
   Lock, KeyRound, ShoppingBag, Check
 } from 'lucide-react';
-import { isBookPurchased, getBookPurchase } from '../utils/bookAccess';
+import { isBookPurchased, getBookPurchase, getUnlockedFlipUrl, recordBookPurchase } from '../utils/bookAccess';
 import { BookCheckoutModal } from './BookCheckoutModal';
 
 interface BookDetailModalProps {
@@ -25,25 +25,97 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<'overview' | 'preview' | 'access'>('overview');
   const [showCheckoutModal, setShowCheckoutModal] = useState(false);
+  const [checkoutInitialTab, setCheckoutInitialTab] = useState<'checkout' | 'restore'>('checkout');
+  const [resolvedFlipUrl, setResolvedFlipUrl] = useState<string | null>(null);
+  const [loadingFlipUrl, setLoadingFlipUrl] = useState<boolean>(false);
 
   const isTragicBook = book ? (
     book.id === 'book-ranul-001' || 
-    book.title.toLowerCase().includes('tragic mis-fortune') || 
-    book.title.toLowerCase().includes('story behind')
+    book.title.toLowerCase().includes('tragic mis-fortune')
   ) : false;
 
-  const [isUnlocked, setIsUnlocked] = useState<boolean>(() => !isTragicBook || (book ? isBookPurchased(book.id) : false));
+  const isClassicalMacroBook = book ? (
+    book.id === 'book-classical-macro-002' ||
+    book.title.toLowerCase().includes('undergraduate macroeconomics with a classical world view')
+  ) : false;
+
+  const isPaidMonograph = isTragicBook || isClassicalMacroBook || Boolean(book?.isPaidBook);
+  const bookPrice = book?.priceLKR || (isClassicalMacroBook ? 5000 : 3500);
+  const hasFlipBookFormat = Boolean(
+    resolvedFlipUrl ||
+    book?.flipHtml5Url ||
+    book?.readOnlineUrl?.includes('fliphtml5.com') ||
+    book?.fileFormat?.toLowerCase().includes('fliphtml5') ||
+    isTragicBook ||
+    isClassicalMacroBook
+  );
+
+  const [isUnlocked, setIsUnlocked] = useState<boolean>(() => !isPaidMonograph || (book ? isBookPurchased(book.id) : false));
   const purchaseRecord = book ? getBookPurchase(book.id) : null;
 
   useEffect(() => {
-    if (book) {
-      setIsUnlocked(!isTragicBook || isBookPurchased(book.id));
+    if (!book) return;
+    setResolvedFlipUrl(null);
+    const unlocked = !isPaidMonograph || isBookPurchased(book.id);
+    setIsUnlocked(unlocked);
+    if (!isPaidMonograph) {
+      setResolvedFlipUrl(book.flipHtml5Url || (book.readOnlineUrl?.includes('fliphtml5.com') ? book.readOnlineUrl : null));
+      return;
     }
-  }, [book, isTragicBook, isOpen]);
+    if (!unlocked) {
+      setResolvedFlipUrl(null);
+      return;
+    }
+    const cachedUrl = book.flipHtml5Url || getUnlockedFlipUrl(book.id) || null;
+    if (cachedUrl) {
+      setResolvedFlipUrl(cachedUrl);
+    }
+    const rec = getBookPurchase(book.id);
+    if (!rec) {
+      return;
+    }
+    let cancelled = false;
+    if (!cachedUrl) setLoadingFlipUrl(true);
+    const params = new URLSearchParams();
+    if (rec.accessCode) params.set('accessCode', rec.accessCode);
+    if (rec.customerEmail) params.set('email', rec.customerEmail);
+    fetch(`/api/econ-books/${encodeURIComponent(book.id)}/reader-access?${params.toString()}`)
+      .then((r) => r.json())
+      .then((data) => {
+        if (!cancelled && data.success && data.flipHtml5Url) {
+          setResolvedFlipUrl(data.flipHtml5Url);
+          if (data.flipHtml5Url !== rec.flipHtml5Url) {
+            recordBookPurchase({ ...rec, flipHtml5Url: data.flipHtml5Url });
+          }
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingFlipUrl(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [book, isPaidMonograph, isOpen, isUnlocked]);
+
+  useEffect(() => {
+    const syncPurchase = () => {
+      if (book) {
+        const unlocked = !isPaidMonograph || isBookPurchased(book.id);
+        setIsUnlocked(unlocked);
+        if (unlocked) {
+          const cached = getUnlockedFlipUrl(book.id);
+          if (cached) setResolvedFlipUrl(cached);
+        }
+      }
+    };
+    window.addEventListener('econ_book_purchase_updated', syncPurchase);
+    return () => window.removeEventListener('econ_book_purchase_updated', syncPurchase);
+  }, [book, isPaidMonograph]);
 
   if (!isOpen || !book) return null;
 
-  const displayAuthor = isTragicBook 
+  const displayAuthor = isTragicBook || isClassicalMacroBook
     ? (book.author || 'Disnaka') 
     : (book.author || '');
 
@@ -52,11 +124,17 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
   // Derive book details
   const subtitle = isTragicBook 
     ? "A Nation Held at Ransom by Its Own Central Bank" 
-    : libraryData?.subtitle || book.category || "Academic & Policy Research";
+    : isClassicalMacroBook
+      ? "Classical Macroeconomic Foundations Framed Within Natural & Ecological Bounds"
+      : libraryData?.subtitle || book.category || "Academic & Policy Research";
 
   const volumeLabel = isTragicBook 
-    ? "191 Pages • 18 Chapters • Paid Edition (Rs. 3,500 LKR)"
-    : libraryData?.volumeLabel || (book.pagesCount ? `${book.pagesCount} Pages • Complete Edition` : 'Academic Edition');
+    ? `191 Pages • 18 Chapters • Paid Edition (Rs. ${bookPrice.toLocaleString()} LKR)`
+    : isClassicalMacroBook
+      ? `${book.pagesCount || 220} Pages • 3D FlipHTML5 Textbook (Rs. ${bookPrice.toLocaleString()} LKR)`
+      : isPaidMonograph
+        ? `${book.pagesCount || 150} Pages • Paid Monograph (Rs. ${bookPrice.toLocaleString()} LKR)`
+        : libraryData?.volumeLabel || (book.pagesCount ? `${book.pagesCount} Pages • Complete Edition` : 'Academic Edition');
 
   const topics = isTragicBook
     ? [
@@ -77,16 +155,35 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
           description: "Proposes concrete legal reforms to restrict fiscal dominance, prohibit debt monetization, and establish strict monetary rules to safeguard Sri Lanka's national currency.",
         },
       ]
-    : libraryData?.keyTopics || [
-        {
-          title: 'Foundational Economic Methodology',
-          description: `Core economic models and principles introduced in ${book.title}.`,
-        },
-        {
-          title: 'Market Structure & Policy Analysis',
-          description: 'Empirical and theoretical foundations governing prices, production, and institutional policy.',
-        },
-      ];
+    : isClassicalMacroBook
+      ? [
+          {
+            title: 'Classical World View & Real Production',
+            description: 'Grounds undergraduate macroeconomics in classical principles of real output, capital accumulation, productivity, and labor-market coordination.',
+          },
+          {
+            title: 'Macroeconomics Within the Bounds of Nature',
+            description: 'Integrates biophysical constraints, natural capital, and ecological limits directly into macroeconomic equilibrium and national growth analysis.',
+          },
+          {
+            title: 'Money, Prices & Monetary Discipline',
+            description: 'Distinguishes real wealth creation from nominal credit expansion, exploring classical quantity theory, interest rates, and inflation control.',
+          },
+          {
+            title: 'Undergraduate Analytical Framework',
+            description: 'Designed for university economics students and policy scholars seeking rigorous classical foundations compatible with sustainable human flourishing.',
+          },
+        ]
+      : libraryData?.keyTopics || [
+          {
+            title: 'Foundational Economic Methodology',
+            description: `Core economic models and principles introduced in ${book.title}.`,
+          },
+          {
+            title: 'Market Structure & Policy Analysis',
+            description: 'Empirical and theoretical foundations governing prices, production, and institutional policy.',
+          },
+        ];
 
   const tableOfContents = isTragicBook
     ? [
@@ -105,10 +202,18 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
         { chapterNumber: 'Ch. 13', title: "Sri Lanka's New Monetary Regime (The 2023 Central Bank Act)", summary: 'Flexible inflation targeting, statutory independence, and OPR framework.' },
         { chapterNumber: 'Ch. 14–18', title: 'OPR Corridor, Debt Restructuring & Monetary Constitution', summary: 'Operational guidelines for permanent rupee stability.' },
       ]
-    : libraryData?.tableOfContents || [
-        { chapterNumber: 'Book I', title: 'Foundational Principles', summary: book.description || 'Core theoretical principles and definitions.' },
-        { chapterNumber: 'Book II', title: 'Policy Applications', summary: 'Institutional implementations and empirical cases.' },
-      ];
+    : isClassicalMacroBook
+      ? [
+          { chapterNumber: 'Part I', title: 'Classical Macroeconomic Foundations', summary: 'Core classical axioms, real output determination, and production within natural endowments.' },
+          { chapterNumber: 'Part II', title: 'Capital, Savings & Real Interest Rates', summary: 'Loanable funds equilibrium, productive investment, and long-run capital formation.' },
+          { chapterNumber: 'Part III', title: 'Money, Velocity & Price-Level Mechanics', summary: 'Classical monetary neutrality, quantity theory, and safeguarding currency purchasing power.' },
+          { chapterNumber: 'Part IV', title: 'Growth Within the Bounds of Nature', summary: 'Resource constraints, ecological carrying capacity, and sustainable macroeconomic stewardship.' },
+          { chapterNumber: 'Part V', title: 'Open-Economy Trade & Policy Discipline', summary: 'External balances, fiscal restraint, and undergraduate policy applications.' },
+        ]
+      : libraryData?.tableOfContents || [
+          { chapterNumber: 'Book I', title: 'Foundational Principles', summary: book.description || 'Core theoretical principles and definitions.' },
+          { chapterNumber: 'Book II', title: 'Policy Applications', summary: 'Institutional implementations and empirical cases.' },
+        ];
 
   const preview = libraryData?.previewExcerpt || null;
 
@@ -126,10 +231,15 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
                 <span className="bg-amber-500/20 text-amber-400 border border-amber-500/30 font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded">
                   {book.category || 'Monetary Economics'}
                 </span>
-                {isTragicBook ? (
+                {hasFlipBookFormat ? (
                   <span className="bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded flex items-center gap-1">
                     <CheckCircle className="w-3 h-3 text-emerald-400" />
                     <span>3D FlipHTML5 Reader Linked</span>
+                  </span>
+                ) : isPaidMonograph ? (
+                  <span className="bg-amber-500/20 text-amber-300 border border-amber-500/30 font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded flex items-center gap-1">
+                    <Lock className="w-3 h-3 text-amber-400" />
+                    <span>Paid Monograph (Rs. {bookPrice.toLocaleString()} LKR)</span>
                   </span>
                 ) : (
                   <span className="bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded flex items-center gap-1">
@@ -164,10 +274,10 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
             }`}
           >
             <FileText className="w-4 h-4" />
-            <span>{isTragicBook ? 'Contents & Overview (Free Preview)' : 'Book Overview & Structure'}</span>
+            <span>{isPaidMonograph ? 'Contents & Overview (Free Preview)' : 'Book Overview & Structure'}</span>
           </button>
 
-          {!isTragicBook && (
+          {!isPaidMonograph && preview && (
             <button
               onClick={() => setActiveTab('preview')}
               className={`px-4 py-2 text-xs font-mono font-bold uppercase rounded transition cursor-pointer flex items-center gap-2 ${
@@ -190,7 +300,7 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
             }`}
           >
             <Globe className="w-4 h-4" />
-            <span>{isTragicBook ? '3D FlipHTML5 Reader' : 'Online Document & Reader'}</span>
+            <span>{hasFlipBookFormat ? '3D FlipHTML5 Reader' : 'Online Document & Reader'}</span>
           </button>
         </div>
 
@@ -221,7 +331,7 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
                   </p>
 
                   <div className="flex flex-wrap gap-2 pt-2 justify-center md:justify-start">
-                    {isTragicBook ? (
+                    {isPaidMonograph ? (
                       isUnlocked ? (
                         <>
                           <button
@@ -249,14 +359,20 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
                       ) : (
                         <>
                           <button
-                            onClick={() => setShowCheckoutModal(true)}
+                            onClick={() => {
+                              setCheckoutInitialTab('checkout');
+                              setShowCheckoutModal(true);
+                            }}
                             className="bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black text-xs px-5 py-2.5 rounded-lg flex items-center gap-2 transition cursor-pointer shadow-xl"
                           >
                             <Lock className="w-4 h-4" />
-                            <span>Unlock Full Book (Rs. 3,500 LKR)</span>
+                            <span>Unlock Full Book (Rs. {bookPrice.toLocaleString()} LKR)</span>
                           </button>
                           <button
-                            onClick={() => setActiveTab('access')}
+                            onClick={() => {
+                              setCheckoutInitialTab('restore');
+                              setShowCheckoutModal(true);
+                            }}
                             className="bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/40 font-bold text-xs px-4 py-2 rounded-lg flex items-center gap-2 transition cursor-pointer"
                           >
                             <KeyRound className="w-4 h-4 text-sky-400" />
@@ -330,7 +446,7 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
 
               {/* Table of Contents Summary */}
               <div className="space-y-3 pt-2">
-                {isTragicBook && (
+                {isPaidMonograph && (
                   <div className="bg-amber-500/10 border border-amber-500/30 p-3.5 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
                     <div className="flex items-center gap-2.5">
                       <div className="w-8 h-8 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center shrink-0">
@@ -339,17 +455,20 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
                       <div>
                         <span className="font-mono text-amber-400 font-bold uppercase text-[10px] block">Free Table of Contents Preview</span>
                         <p className="text-slate-300 text-xs">
-                          Anyone can inspect the full 18-chapter outline and summaries below. Full 191-page digital flipbook access is Rs. 3,500.
+                          Anyone can inspect the book outline and overview below. Full {book.pagesCount || 150}-page digital 3D FlipHTML5 access is Rs. {bookPrice.toLocaleString()} LKR.
                         </p>
                       </div>
                     </div>
                     {!isUnlocked && (
                       <button
-                        onClick={() => setShowCheckoutModal(true)}
+                        onClick={() => {
+                          setCheckoutInitialTab('checkout');
+                          setShowCheckoutModal(true);
+                        }}
                         className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs px-4 py-2 rounded-lg transition cursor-pointer shrink-0 shadow flex items-center gap-1.5"
                       >
                         <Lock className="w-3.5 h-3.5" />
-                        <span>Unlock Full Book (Rs. 3,500)</span>
+                        <span>Unlock Full Book (Rs. {bookPrice.toLocaleString()})</span>
                       </button>
                     )}
                   </div>
@@ -424,14 +543,14 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
 
           {activeTab === 'access' && (
             <div className="space-y-6">
-              {isTragicBook ? (
+              {isPaidMonograph ? (
                 isUnlocked ? (
                   /* Active 3D FlipHTML5 Reader for Unlocked Purchaser */
                   <div className="space-y-4">
                     <div className="bg-slate-900 border border-slate-800 p-4 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs font-mono">
                       <div className="flex items-center gap-2">
                         <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                        <strong className="text-amber-400 font-serif text-sm">THE STORY BEHIND SRI LANKA'S TRAGIC MIS-FORTUNE</strong>
+                        <strong className="text-amber-400 font-serif text-sm">{book.title}</strong>
                         <span className="text-emerald-400 font-mono text-[10px] uppercase bg-emerald-950 px-2 py-0.5 rounded border border-emerald-800">License Verified</span>
                       </div>
 
@@ -462,22 +581,55 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
                       )}
                     </div>
 
-                    {/* Embedded FlipHTML5 Reader Container */}
-                    <div 
-                      onContextMenu={(e) => e.preventDefault()} 
-                      className="w-full bg-black rounded-xl overflow-hidden border border-slate-800 shadow-2xl select-none"
-                    >
-                      <div style={{ position: 'relative', paddingTop: 'max(60%, 324px)', width: '100%', height: 0 }}>
-                        <iframe
-                          style={{ position: 'absolute', border: 'none', width: '100%', height: '100%', left: 0, top: 0 }}
-                          src="https://online.fliphtml5.com/EconMatrix/asck/"
-                          title="THE STORY BEHIND SRI LANKA'S TRAGIC MIS-FORTUNE"
-                          scrolling="no"
-                          frameBorder="0"
-                          allowFullScreen
-                        />
+                    {/* Embedded FlipHTML5 Reader Container (ONLY mounted after verified payment) */}
+                    {loadingFlipUrl ? (
+                      <div className="bg-slate-900 border border-slate-800 rounded-xl p-10 text-center space-y-3">
+                        <p className="text-sm font-mono text-amber-300">Verifying paid license &amp; loading 3D FlipHTML5 reader...</p>
                       </div>
-                    </div>
+                    ) : resolvedFlipUrl ? (
+                      <div 
+                        onContextMenu={(e) => e.preventDefault()} 
+                        className="w-full bg-black rounded-xl overflow-hidden border border-slate-800 shadow-2xl select-none"
+                      >
+                        <div style={{ position: 'relative', paddingTop: 'max(60%, 324px)', width: '100%', height: 0 }}>
+                          <iframe
+                            key={resolvedFlipUrl}
+                            style={{ position: 'absolute', border: 'none', width: '100%', height: '100%', left: 0, top: 0 }}
+                            src={resolvedFlipUrl}
+                            title={book.title}
+                            scrolling="no"
+                            frameBorder="0"
+                            allowFullScreen
+                          />
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 text-center space-y-3">
+                        <p className="text-sm text-slate-300">Your license is active. Launch the full in-app book reader or restore your permit code to open the 3D FlipHTML5 edition.</p>
+                        <div className="flex flex-wrap items-center justify-center gap-2">
+                          <button
+                            onClick={() => {
+                              onClose();
+                              onOpenFlipbook(book);
+                            }}
+                            className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs px-5 py-2.5 rounded-lg inline-flex items-center gap-2 cursor-pointer"
+                          >
+                            <BookOpen className="w-4 h-4" />
+                            <span>Open In-App Book Reader</span>
+                          </button>
+                          <button
+                            onClick={() => {
+                              setCheckoutInitialTab('restore');
+                              setShowCheckoutModal(true);
+                            }}
+                            className="bg-slate-800 hover:bg-slate-700 text-sky-300 border border-sky-600/40 font-bold text-xs px-4 py-2.5 rounded-lg inline-flex items-center gap-2 cursor-pointer"
+                          >
+                            <KeyRound className="w-4 h-4" />
+                            <span>Re-Verify Permit Code</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 ) : (
                   /* Paywall View for Locked Monograph */
@@ -491,26 +643,26 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
                         Paid Research Publication • Single-User Web License
                       </span>
                       <h3 className="font-serif font-black text-2xl text-white">
-                        Unlock Full 191-Page Monograph
+                        Unlock Full {book.pagesCount ? `${book.pagesCount}-Page ` : ''}Monograph
                       </h3>
                       <p className="text-sm text-slate-300 max-w-lg mx-auto leading-relaxed">
-                        Lifetime online reading access to <strong className="text-white">"THE STORY BEHIND SRI LANKA'S TRAGIC MIS-FORTUNE"</strong> in our high-definition 3D interactive flipbook.
+                        Lifetime online reading access to <strong className="text-white">"{book.title}"</strong> in our high-definition 3D interactive FlipHTML5 flipbook.
                       </p>
                     </div>
 
                     <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-5 max-w-md mx-auto text-left space-y-3 font-mono text-xs">
                       <div className="flex items-center justify-between pb-3 border-b border-slate-800">
                         <span className="text-slate-400">Monograph Price</span>
-                        <strong className="text-amber-400 text-lg font-black">Rs. 3,500 LKR</strong>
+                        <strong className="text-amber-400 text-lg font-black">Rs. {bookPrice.toLocaleString()} LKR</strong>
                       </div>
                       <div className="space-y-1.5 text-slate-300 text-[11px]">
                         <p className="flex items-center gap-2">
                           <Check className="w-3.5 h-3.5 text-emerald-400" />
-                          <span>Full 18 Chapters (Complete 191 Pages)</span>
+                          <span>{isTragicBook ? 'Full 18 Chapters (Complete 191 Pages)' : `Complete ${book.pagesCount || 150}-Page Digital Edition`}</span>
                         </p>
                         <p className="flex items-center gap-2">
                           <Check className="w-3.5 h-3.5 text-emerald-400" />
-                          <span>3D Interactive Flipbook with Page Physics</span>
+                          <span>3D Interactive FlipHTML5 Reader with Page Physics</span>
                         </p>
                         <p className="flex items-center gap-2">
                           <Check className="w-3.5 h-3.5 text-emerald-400" />
@@ -537,11 +689,14 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
                     {/* Actions */}
                     <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
                       <button
-                        onClick={() => setShowCheckoutModal(true)}
+                        onClick={() => {
+                          setCheckoutInitialTab('checkout');
+                          setShowCheckoutModal(true);
+                        }}
                         className="w-full sm:w-auto bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black text-sm px-8 py-3.5 rounded-xl shadow-xl transition cursor-pointer flex items-center justify-center gap-2"
                       >
                         <Lock className="w-4 h-4" />
-                        <span>Unlock Full Book — Rs. 3,500 LKR</span>
+                        <span>Unlock Full Book — Rs. {bookPrice.toLocaleString()} LKR</span>
                       </button>
 
                       <button
@@ -549,11 +704,14 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
                         className="w-full sm:w-auto bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-bold text-xs px-5 py-3.5 rounded-xl transition cursor-pointer flex items-center justify-center gap-2"
                       >
                         <FileText className="w-4 h-4 text-sky-400" />
-                        <span>Browse Table of Contents (Free)</span>
+                        <span>Browse Overview (Free)</span>
                       </button>
 
                       <button
-                        onClick={() => setShowCheckoutModal(true)}
+                        onClick={() => {
+                          setCheckoutInitialTab('restore');
+                          setShowCheckoutModal(true);
+                        }}
                         className="w-full sm:w-auto bg-transparent hover:bg-slate-800 text-slate-400 font-bold text-xs px-4 py-3.5 rounded-xl transition cursor-pointer flex items-center justify-center gap-1.5"
                       >
                         <KeyRound className="w-3.5 h-3.5 text-sky-400" />
@@ -627,8 +785,12 @@ export const BookDetailModal: React.FC<BookDetailModalProps> = ({
           isOpen={showCheckoutModal}
           onClose={() => setShowCheckoutModal(false)}
           book={book}
-          onSuccess={() => {
+          initialTab={checkoutInitialTab}
+          onSuccess={(purchase) => {
             setIsUnlocked(true);
+            if (purchase?.flipHtml5Url) {
+              setResolvedFlipUrl(purchase.flipHtml5Url);
+            }
             setShowCheckoutModal(false);
             setActiveTab('access');
           }}

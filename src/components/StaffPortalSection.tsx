@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { EmployeeRecord, PublisherSubmission, PayoutRecord, MediaAsset } from '../types';
-import { Shield, Plus, Sparkles, CheckCircle2, Image as ImageIcon, BookOpen, Feather, Newspaper, Send, Search, Video, Award, Users, UserCheck, AlertTriangle, FileText, Lock, Landmark, Calculator, Trash2, Mail, Instagram, Megaphone, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Filter, X, RotateCcw, Calendar, User, Edit3, Edit, Save, Globe, Eye, Check, Loader2, UploadCloud, FileUp, Link2, Bold, Italic, Heading } from 'lucide-react';
+import { Shield, Plus, Sparkles, CheckCircle2, Image as ImageIcon, BookOpen, Feather, Newspaper, Send, Search, Video, Award, Users, UserCheck, AlertTriangle, FileText, Lock, Landmark, Calculator, Trash2, Mail, Instagram, Megaphone, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Filter, X, RotateCcw, Calendar, User, Edit3, Edit, Save, Globe, Eye, Check, Loader2, UploadCloud, FileUp, Link2, Bold, Italic, Heading, Youtube, Play } from 'lucide-react';
 import { ErpIntegrationPortal } from './ErpIntegrationPortal';
 import { EconAcademyBackendPortal } from './EconAcademyBackendPortal';
 import { InkCanvasBackendPortal } from './InkCanvasBackendPortal';
@@ -9,6 +9,8 @@ import { StoryEditorPage } from './StoryEditorPage';
 import { ImageDatabaseBackendSection } from './ImageDatabaseBackendSection';
 import { HyperlinkModal } from './HyperlinkModal';
 import { RichArticleEditor } from './RichArticleEditor';
+import { VideoPlayerBox } from './VideoPlayerBox';
+import { parseVideoInput, isVideoStory } from '../utils/videoUtils';
 
 interface StaffPortalSectionProps {
   isLoggedIn: boolean;
@@ -129,7 +131,15 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
     { title: 'Sri Lankan Historical Manuscript', url: 'https://images.unsplash.com/photo-1456513080510-7bf3a84b82f8?auto=format&fit=crop&w=1200&q=80', tag: 'LITERATURE' },
   ];
 
-  // 1. Newsroom Publishing Form
+  // 1. Newsroom Publishing Form (Articles + YouTube / Uploaded Videos)
+  const [storyContentType, setStoryContentType] = useState<'article' | 'video'>('article');
+  const [storyVideoMode, setStoryVideoMode] = useState<'youtube' | 'upload'>('youtube');
+  const [storyVideoUrl, setStoryVideoUrl] = useState('');
+  const [storyVideoDuration, setStoryVideoDuration] = useState('');
+  const [storyVideoCaption, setStoryVideoCaption] = useState('');
+  const [showOptionalArticleVideo, setShowOptionalArticleVideo] = useState(false);
+  const [directUploadingVideo, setDirectUploadingVideo] = useState(false);
+  const [videoUploadFeedback, setVideoUploadFeedback] = useState('');
   const [storyTitle, setStoryTitle] = useState('');
   const [storyDeck, setStoryDeck] = useState('');
   const [storyCategory, setStoryCategory] = useState('ECONOMY');
@@ -138,11 +148,16 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
 
   // Auto-save news draft in localStorage to ensure typed stories are NEVER lost
   useEffect(() => {
-    if (storyTitle.trim() || storyBody.trim() || storyDeck.trim()) {
+    if (storyTitle.trim() || storyBody.trim() || storyDeck.trim() || storyVideoUrl.trim()) {
       try {
         localStorage.setItem(
           'lankaecon_staff_news_draft',
           JSON.stringify({
+            contentType: storyContentType,
+            videoMode: storyVideoMode,
+            videoUrl: storyVideoUrl,
+            videoDuration: storyVideoDuration,
+            videoCaption: storyVideoCaption,
             title: storyTitle,
             deck: storyDeck,
             body: storyBody,
@@ -153,7 +168,7 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
         );
       } catch {}
     }
-  }, [storyTitle, storyDeck, storyBody, storyCategory, storyImageUrl]);
+  }, [storyContentType, storyVideoMode, storyVideoUrl, storyVideoDuration, storyVideoCaption, storyTitle, storyDeck, storyBody, storyCategory, storyImageUrl]);
 
   // Restore news draft on initial portal load
   useEffect(() => {
@@ -161,7 +176,12 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
       const saved = localStorage.getItem('lankaecon_staff_news_draft');
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (parsed.title || parsed.body) {
+        if (parsed.title || parsed.body || parsed.videoUrl) {
+          if (parsed.contentType === 'video' || parsed.contentType === 'article') setStoryContentType(parsed.contentType);
+          if (parsed.videoMode === 'upload' || parsed.videoMode === 'youtube') setStoryVideoMode(parsed.videoMode);
+          if (parsed.videoUrl) setStoryVideoUrl((prev) => prev || parsed.videoUrl);
+          if (parsed.videoDuration) setStoryVideoDuration((prev) => prev || parsed.videoDuration);
+          if (parsed.videoCaption) setStoryVideoCaption((prev) => prev || parsed.videoCaption);
           setStoryTitle((prev) => prev || parsed.title || '');
           setStoryDeck((prev) => prev || parsed.deck || '');
           setStoryBody((prev) => prev || parsed.body || '');
@@ -313,6 +333,7 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
   const [storyCategoryFilter, setStoryCategoryFilter] = useState('ALL');
   const [storyYearFilter, setStoryYearFilter] = useState('ALL');
   const [storyPlacementFilter, setStoryPlacementFilter] = useState('ALL');
+  const [storyContentTypeFilter, setStoryContentTypeFilter] = useState<'ALL' | 'article' | 'video'>('ALL');
   const [storyCurrentPage, setStoryCurrentPage] = useState(1);
   const [storyPageSize, setStoryPageSize] = useState(10);
   const [storyJumpInput, setStoryJumpInput] = useState('1');
@@ -418,9 +439,13 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
         }
       }
 
+      // 6. Content Type Filter (All / Written Articles / Video Dispatches)
+      if (storyContentTypeFilter === 'video' && !isVideoStory(art)) return false;
+      if (storyContentTypeFilter === 'article' && isVideoStory(art)) return false;
+
       return true;
     });
-  }, [publishedArticlesList, activeStorySearch, storyAuthorFilter, storyCategoryFilter, storyYearFilter, storyPlacementFilter]);
+  }, [publishedArticlesList, activeStorySearch, storyAuthorFilter, storyCategoryFilter, storyYearFilter, storyPlacementFilter, storyContentTypeFilter]);
 
   const totalArticlePages = Math.max(1, Math.ceil(filteredArticlesList.length / storyPageSize));
 
@@ -454,6 +479,7 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
     setStoryCategoryFilter('ALL');
     setStoryYearFilter('ALL');
     setStoryPlacementFilter('ALL');
+    setStoryContentTypeFilter('ALL');
     setStoryCurrentPage(1);
   };
 
@@ -1072,28 +1098,82 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
     }
   };
 
-  // Submit News Story
+  // Direct Video File Upload (MP4 / WebM / MOV / OGG) for Newsroom Stories
+  const handleDirectStoryVideoUpload = async (file: File) => {
+    const ext = file.name.split('.').pop()?.toLowerCase() || '';
+    const allowed = ['mp4', 'webm', 'mov', 'm4v', 'ogg', 'ogv'];
+    if (!file.type.startsWith('video/') && !allowed.includes(ext)) {
+      alert('Please select a valid video file (MP4, WebM, MOV, M4V, or OGG).');
+      return;
+    }
+    if (file.size > 150 * 1024 * 1024) {
+      alert('Video exceeds the 150 MB direct upload limit. For larger videos, upload to YouTube and paste the YouTube link here.');
+      return;
+    }
+    setDirectUploadingVideo(true);
+    setVideoUploadFeedback(`Uploading "${file.name}" to Econ Matrix server...`);
+    try {
+      const qs = new URLSearchParams({
+        fileName: file.name,
+        title: storyTitle.trim() || file.name.replace(/\.[^/.]+$/, ''),
+        category: storyCategory || 'VIDEO',
+      });
+      const res = await fetch(`/api/media/upload-video?${qs.toString()}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': file.type || 'video/mp4',
+        },
+        body: file,
+      });
+      const data = await res.json();
+      if (data.success && data.url) {
+        setStoryVideoUrl(data.url);
+        setStoryVideoMode('upload');
+        setVideoUploadFeedback(`Uploaded "${file.name}" (${data.fileSize}) — Ready to publish!`);
+        fetchMediaAssets();
+      } else {
+        setVideoUploadFeedback('');
+        alert(data.error || 'Failed to upload video file.');
+      }
+    } catch {
+      setVideoUploadFeedback('');
+      alert('Network error while uploading video file.');
+    } finally {
+      setDirectUploadingVideo(false);
+    }
+  };
+
+  // Submit News Story (Written Article or Video / YouTube Broadcast)
   const handlePublishNews = async (e?: React.FormEvent) => {
     if (e) {
       e.preventDefault();
       e.stopPropagation();
     }
     if (!storyTitle.trim()) {
-      alert('Please enter an Article Headline before publishing.');
+      alert('Please enter a Headline before publishing.');
       return;
     }
-    if (!storyBody.trim()) {
+
+    const parsedVideo = storyVideoUrl.trim() ? parseVideoInput(storyVideoUrl.trim()) : null;
+
+    if (storyContentType === 'video') {
+      if (!storyVideoUrl.trim() || !parsedVideo?.isValid) {
+        alert('Please paste a valid YouTube link/embed code or upload a video file before publishing a video broadcast.');
+        return;
+      }
+    } else if (!storyBody.trim()) {
       alert('Please write or paste the Article Body before publishing.');
       return;
     }
+
     setIsPublishingNews(true);
     setNewsSuccess(false);
 
     const submittedTitle = storyTitle;
     const submittedDeck = storyDeck;
-    const submittedBody = storyBody;
+    const submittedBody = storyBody.trim() || storyDeck.trim() || storyTitle.trim();
     const submittedCategory = storyCategory;
-    const submittedImg = storyImageUrl || stockImageGallery[0].url;
+    const submittedImg = storyImageUrl.trim() || parsedVideo?.thumbnailUrl || stockImageGallery[0].url;
 
     try {
       const res = await fetch('/api/admin/publish-manual', {
@@ -1103,14 +1183,20 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
           title: storyTitle,
           deck: storyDeck,
           category: storyCategory,
-          body: storyBody,
-          imageUrl: storyImageUrl || stockImageGallery[0].url,
+          body: submittedBody,
+          imageUrl: submittedImg,
           isLeadStory,
           isBreaking,
           isFeatured,
           placement: storyPlacement,
           isSubscriptionOnly: isExclusive,
           authorName: currentUser?.fullName || 'LankaEcon Newsroom Desk',
+          content_type: storyContentType,
+          video_url: parsedVideo?.isValid ? (parsedVideo.watchUrl || parsedVideo.directUrl || storyVideoUrl.trim()) : undefined,
+          video_embed_url: parsedVideo?.isValid ? (parsedVideo.embedUrl || parsedVideo.directUrl) : undefined,
+          video_source: parsedVideo?.isValid ? parsedVideo.source : undefined,
+          video_duration: storyVideoDuration.trim() || undefined,
+          video_caption: storyVideoCaption.trim() || undefined,
         }),
       });
 
@@ -1130,6 +1216,8 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
           published_at: new Date().toISOString(),
           reading_time_minutes: 3,
           authors: [{ first_name: currentUser?.fullName || 'LankaEcon', last_name: 'Desk' }],
+          content_type: storyContentType,
+          video_url: parsedVideo?.isValid ? parsedVideo.watchUrl : undefined,
         };
         setLastPublishedArticle(publishedArt);
 
@@ -1142,9 +1230,16 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
         setStoryDeck('');
         setStoryBody('');
         setStoryImageUrl('');
+        setStoryVideoUrl('');
+        setStoryVideoDuration('');
+        setStoryVideoCaption('');
+        setVideoUploadFeedback('');
+        setShowOptionalArticleVideo(false);
         setIsLeadStory(false);
         fetchPublishedArticles();
         onRefreshArticles();
+      } else {
+        alert(data.error || 'Error publishing story.');
       }
     } catch {
       alert('Error publishing story.');
@@ -2323,15 +2418,74 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
           )}
 
           <div className="space-y-4 text-xs">
+            {/* PUBLISH FORMAT SELECTOR: WRITTEN ARTICLE vs YOUTUBE / VIDEO NEWS */}
+            <div className="bg-slate-50 border-2 border-[#0B1E36]/15 p-3.5 rounded-xs space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-black uppercase tracking-wider text-[#0B1E36]">
+                  Select News Format to Publish
+                </span>
+                <span className="text-[10px] font-mono text-slate-500">
+                  Publish written articles, YouTube broadcasts, or uploaded videos directly to the News Page
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setStoryContentType('article')}
+                  className={`p-3 border-2 rounded-xs flex items-center gap-3 text-left transition cursor-pointer ${
+                    storyContentType === 'article'
+                      ? 'bg-[#0B1E36] text-white border-[#0B1E36] shadow-sm'
+                      : 'bg-white text-slate-700 border-slate-200 hover:border-slate-400'
+                  }`}
+                >
+                  <div className={`p-2 rounded-xs ${storyContentType === 'article' ? 'bg-[#0284C7] text-white' : 'bg-slate-100 text-slate-700'}`}>
+                    <Newspaper className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <div className="font-black text-xs uppercase tracking-wide">Written News Article</div>
+                    <div className={`text-[10px] ${storyContentType === 'article' ? 'text-slate-300' : 'text-slate-500'}`}>
+                      Standard editorial dispatch (optional video attachment supported)
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setStoryContentType('video')}
+                  className={`p-3 border-2 rounded-xs flex items-center gap-3 text-left transition cursor-pointer ${
+                    storyContentType === 'video'
+                      ? 'bg-rose-700 text-white border-rose-800 shadow-sm'
+                      : 'bg-white text-slate-700 border-slate-200 hover:border-rose-300'
+                  }`}
+                >
+                  <div className={`p-2 rounded-xs ${storyContentType === 'video' ? 'bg-white text-rose-700' : 'bg-rose-50 text-rose-600'}`}>
+                    <Youtube className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <div className="font-black text-xs uppercase tracking-wide">YouTube / Video News Broadcast</div>
+                    <div className={`text-[10px] ${storyContentType === 'video' ? 'text-rose-100' : 'text-slate-500'}`}>
+                      Link a YouTube video or upload an MP4/WebM/MOV file straight to the news feed
+                    </div>
+                  </div>
+                </button>
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="sm:col-span-2">
-                <label className="block text-slate-700 font-bold mb-1">Article Headline *</label>
+                <label className="block text-slate-700 font-bold mb-1">
+                  {storyContentType === 'video' ? 'Video Broadcast Headline *' : 'Article Headline *'}
+                </label>
                 <input
                   type="text"
                   required
                   value={storyTitle}
                   onChange={(e) => setStoryTitle(e.target.value)}
-                  placeholder="e.g. Central Bank Injects Capital to Stabilize Liquidity"
+                  placeholder={
+                    storyContentType === 'video'
+                      ? 'e.g. CBSL Policy Rate Review: Live Analysis & Rupee Outlook'
+                      : 'e.g. Central Bank Injects Capital to Stabilize Liquidity'
+                  }
                   className="w-full bg-slate-50 border border-slate-300 px-3 py-2 text-xs font-bold"
                 />
               </div>
@@ -2357,6 +2511,205 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
                 </select>
               </div>
             </div>
+
+            {/* VIDEO & YOUTUBE STUDIO PANEL */}
+            {(storyContentType === 'video' || showOptionalArticleVideo || storyVideoUrl.trim()) ? (
+              <div className="bg-slate-950/[0.03] border-2 border-rose-200 p-4 rounded-xs space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rose-100 pb-2">
+                  <div className="flex items-center gap-2">
+                    <Youtube className="w-4 h-4 text-rose-600" />
+                    <span className="font-black text-xs uppercase tracking-wider text-[#0B1E36]">
+                      {storyContentType === 'video' ? 'Video Source (Required) *' : 'Attached Video / YouTube Broadcast (Optional)'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setStoryVideoMode('youtube')}
+                      className={`px-3 py-1 text-[11px] font-black uppercase rounded-xs flex items-center gap-1.5 border transition cursor-pointer ${
+                        storyVideoMode === 'youtube'
+                          ? 'bg-rose-600 text-white border-rose-700 shadow-2xs'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                      }`}
+                    >
+                      <Youtube className="w-3.5 h-3.5" />
+                      <span>Link YouTube Video</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStoryVideoMode('upload')}
+                      className={`px-3 py-1 text-[11px] font-black uppercase rounded-xs flex items-center gap-1.5 border transition cursor-pointer ${
+                        storyVideoMode === 'upload'
+                          ? 'bg-[#0284C7] text-white border-sky-700 shadow-2xs'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                      }`}
+                    >
+                      <UploadCloud className="w-3.5 h-3.5" />
+                      <span>Upload Video File</span>
+                    </button>
+                    {storyContentType === 'article' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStoryVideoUrl('');
+                          setStoryVideoDuration('');
+                          setStoryVideoCaption('');
+                          setVideoUploadFeedback('');
+                          setShowOptionalArticleVideo(false);
+                        }}
+                        className="px-2 py-1 text-[10px] font-bold text-slate-500 hover:text-rose-700 cursor-pointer"
+                        title="Remove optional video attachment"
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {storyVideoMode === 'youtube' ? (
+                  <div className="space-y-2">
+                    <label className="block text-slate-700 font-bold">
+                      Paste YouTube Link, Shorts Link, Live Link, or Embed Code
+                    </label>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        value={storyVideoUrl}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setStoryVideoUrl(val);
+                          const parsed = parseVideoInput(val);
+                          if (parsed.isValid && parsed.thumbnailUrl && !storyImageUrl.trim()) {
+                            setStoryImageUrl(parsed.thumbnailUrl);
+                          }
+                        }}
+                        placeholder="https://www.youtube.com/watch?v=... or https://youtu.be/... or <iframe>...</iframe>"
+                        className="flex-1 bg-white border border-slate-300 px-3 py-2 text-xs font-medium text-slate-900 focus:border-rose-500 outline-none"
+                      />
+                      {parseVideoInput(storyVideoUrl).thumbnailUrl && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const thumb = parseVideoInput(storyVideoUrl).thumbnailUrl;
+                            if (thumb) setStoryImageUrl(thumb);
+                          }}
+                          className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-300 font-bold text-[11px] uppercase rounded-xs cursor-pointer whitespace-nowrap"
+                        >
+                          Use YouTube Thumbnail
+                        </button>
+                      )}
+                      {storyVideoUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setStoryVideoUrl('')}
+                          className="px-2.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 font-bold text-[11px] rounded-xs cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                    {storyVideoUrl.trim() && !parseVideoInput(storyVideoUrl).isValid && (
+                      <p className="text-[11px] font-bold text-rose-700 flex items-center gap-1">
+                        <AlertTriangle className="w-3.5 h-3.5" />
+                        <span>Could not detect a valid YouTube or video URL yet. Please paste a full YouTube link (e.g. https://youtu.be/...) or switch to Upload Video File.</span>
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    <label className="w-full flex flex-col items-center justify-center gap-2 p-5 border-2 border-dashed border-sky-400 bg-sky-50/70 hover:bg-sky-50 rounded-xs cursor-pointer transition text-center">
+                      {directUploadingVideo ? (
+                        <Loader2 className="w-7 h-7 text-[#0284C7] animate-spin" />
+                      ) : (
+                        <Video className="w-7 h-7 text-[#0284C7]" />
+                      )}
+                      <div className="space-y-0.5">
+                        <span className="block text-xs font-black uppercase text-[#0B1E36]">
+                          {directUploadingVideo ? 'Uploading Video to Econ Matrix Server...' : 'Click to Select Video File from Computer'}
+                        </span>
+                        <span className="block text-[11px] text-slate-600">
+                          Supports MP4, WebM, MOV, M4V, OGG (up to 150 MB). Uploaded videos stream directly inside the news page.
+                        </span>
+                      </div>
+                      <input
+                        type="file"
+                        accept="video/mp4,video/webm,video/quicktime,video/ogg,.mp4,.webm,.mov,.m4v,.ogg"
+                        className="hidden"
+                        disabled={directUploadingVideo}
+                        onChange={(e) => {
+                          if (e.target.files && e.target.files[0]) {
+                            handleDirectStoryVideoUpload(e.target.files[0]);
+                          }
+                        }}
+                      />
+                    </label>
+                    {videoUploadFeedback && (
+                      <div className="flex items-center gap-2 text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-2 rounded-xs">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>{videoUploadFeedback}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-slate-700 font-bold mb-1">Video Duration (Optional)</label>
+                    <input
+                      type="text"
+                      value={storyVideoDuration}
+                      onChange={(e) => setStoryVideoDuration(e.target.value)}
+                      placeholder="e.g. 14:25"
+                      className="w-full bg-white border border-slate-300 px-3 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-700 font-bold mb-1">Video Credit / Caption (Optional)</label>
+                    <input
+                      type="text"
+                      value={storyVideoCaption}
+                      onChange={(e) => setStoryVideoCaption(e.target.value)}
+                      placeholder="e.g. Econ Matrix Studio Interview with Chief Economist"
+                      className="w-full bg-white border border-slate-300 px-3 py-1.5 text-xs"
+                    />
+                  </div>
+                </div>
+
+                {/* Live Instant Video Preview */}
+                {storyVideoUrl.trim() && parseVideoInput(storyVideoUrl).isValid && (
+                  <div className="pt-1">
+                    <div className="text-[10px] font-mono font-bold uppercase text-emerald-700 mb-1.5 flex items-center gap-1">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Live Video Preview — Ready for Econ Matrix News Page</span>
+                    </div>
+                    <div className="max-w-xl">
+                      <VideoPlayerBox
+                        videoUrl={storyVideoUrl}
+                        posterUrl={storyImageUrl}
+                        title={storyTitle || 'Econ Matrix Video Preview'}
+                        duration={storyVideoDuration}
+                        caption={storyVideoCaption}
+                        compact
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="flex items-center justify-between bg-slate-50 border border-dashed border-slate-300 px-3.5 py-2.5 rounded-xs">
+                <div className="flex items-center gap-2 text-slate-700">
+                  <Youtube className="w-4 h-4 text-rose-600" />
+                  <span className="font-bold">Want to embed a YouTube video or uploaded video clip inside this written article?</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowOptionalArticleVideo(true)}
+                  className="px-3 py-1 bg-white hover:bg-rose-50 text-rose-700 border border-rose-300 font-extrabold text-[11px] uppercase rounded-xs cursor-pointer transition"
+                >
+                  + Attach Video
+                </button>
+              </div>
+            )}
 
             <div>
               <label className="block text-slate-700 font-bold mb-1">Layout Placement / Side Panel Pocket</label>
@@ -2386,8 +2739,10 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                 <label className="text-slate-800 font-extrabold text-sm flex items-center gap-1.5">
-                  <span>Full Article Body *</span>
-                  <span className="text-xs text-slate-400 font-normal">(Editorial Writing Area)</span>
+                  <span>{storyContentType === 'video' ? 'Video Description / Accompanying Notes (Optional)' : 'Full Article Body *'}</span>
+                  <span className="text-xs text-slate-400 font-normal">
+                    {storyContentType === 'video' ? '(Appears below the video player)' : '(Editorial Writing Area)'}
+                  </span>
                 </label>
                 <span className="text-[11px] text-slate-500 font-mono">
                   Highlight words and click <strong className="text-amber-900">Bold (Ctrl+B)</strong> to format text bold (zero stars on sides)
@@ -2397,9 +2752,13 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
               <RichArticleEditor
                 value={storyBody}
                 onChange={setStoryBody}
-                required
-                placeholder="Write or paste full news text here... Highlight any word and click 'Bold' or 'Italics' to format text, or 'Add Link' to attach an important document, PDF, or website."
-                minHeight="420px"
+                required={storyContentType !== 'video'}
+                placeholder={
+                  storyContentType === 'video'
+                    ? 'Optional: Add key takeaways, timestamps, transcript highlights, or analysis to display beneath your video...'
+                    : "Write or paste full news text here... Highlight any word and click 'Bold' or 'Italics' to format text, or 'Add Link' to attach an important document, PDF, or website."
+                }
+                minHeight={storyContentType === 'video' ? '220px' : '420px'}
               />
               <div className="flex flex-wrap items-center justify-between gap-2 mt-1.5 text-xs text-slate-500">
                 <p className="flex items-center gap-1">
@@ -2529,11 +2888,25 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
             <button
               type="button"
               onClick={() => handlePublishNews()}
-              disabled={isPublishingNews}
-              className="w-full bg-[#0B1E36] hover:bg-slate-900 text-white font-extrabold py-3 uppercase tracking-wider text-xs transition cursor-pointer flex items-center justify-center gap-2"
+              disabled={isPublishingNews || directUploadingVideo}
+              className={`w-full font-extrabold py-3 uppercase tracking-wider text-xs transition cursor-pointer flex items-center justify-center gap-2 ${
+                storyContentType === 'video'
+                  ? 'bg-rose-700 hover:bg-rose-800 text-white'
+                  : 'bg-[#0B1E36] hover:bg-slate-900 text-white'
+              }`}
             >
-              <Send className="w-4 h-4 text-[#0284C7]" />
-              <span>{isPublishingNews ? 'Publishing...' : 'Publish Story Live'}</span>
+              {storyContentType === 'video' ? (
+                <Youtube className="w-4 h-4 text-white" />
+              ) : (
+                <Send className="w-4 h-4 text-[#0284C7]" />
+              )}
+              <span>
+                {isPublishingNews
+                  ? 'Publishing...'
+                  : storyContentType === 'video'
+                    ? 'Publish Video Broadcast Live to News Page'
+                    : 'Publish Story Live'}
+              </span>
             </button>
           </div>
 
@@ -2602,7 +2975,7 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
                     <span>Search</span>
                   </button>
 
-                  {(activeStorySearch || storyAuthorFilter !== 'ALL' || storyCategoryFilter !== 'ALL' || storyYearFilter !== 'ALL' || storyPlacementFilter !== 'ALL') && (
+                  {(activeStorySearch || storyAuthorFilter !== 'ALL' || storyCategoryFilter !== 'ALL' || storyYearFilter !== 'ALL' || storyPlacementFilter !== 'ALL' || storyContentTypeFilter !== 'ALL') && (
                     <button
                       type="button"
                       onClick={handleResetStoryFilters}
@@ -2616,8 +2989,27 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
                 </div>
               </form>
 
-              {/* Row 2: Filter Dropdowns (Writer, Category, Year, Placement, Items Per Page) */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-2 pt-1 border-t border-slate-200">
+              {/* Row 2: Filter Dropdowns (Format, Writer, Category, Year, Placement, Items Per Page) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-6 gap-2 pt-1 border-t border-slate-200">
+                {/* 0. Filter by Content Format */}
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1 flex items-center gap-1">
+                    <Video className="w-3 h-3 text-rose-600" />
+                    <span>Content Format</span>
+                  </label>
+                  <select
+                    value={storyContentTypeFilter}
+                    onChange={(e) => {
+                      setStoryContentTypeFilter(e.target.value as 'ALL' | 'article' | 'video');
+                      setStoryCurrentPage(1);
+                    }}
+                    className="w-full px-2.5 py-1.5 text-xs font-semibold bg-white border border-slate-300 rounded-xs text-slate-800 focus:ring-1 focus:ring-[#0284C7] cursor-pointer"
+                  >
+                    <option value="ALL">All (Articles + Videos)</option>
+                    <option value="article">Written Articles Only</option>
+                    <option value="video">Videos & YouTube Only</option>
+                  </select>
+                </div>
                 {/* 1. Filter by Writer */}
                 <div>
                   <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1 flex items-center gap-1">
@@ -2873,6 +3265,12 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
                           </td>
                           <td className="p-3 align-top">
                             <div className="flex gap-1 flex-wrap">
+                              {isVideoStory(art) && (
+                                <span className="bg-rose-700 text-white font-black text-[9px] px-2 py-0.5 uppercase tracking-widest rounded-xs shadow-2xs inline-flex items-center gap-1">
+                                  <Play className="w-2.5 h-2.5 fill-current" />
+                                  {art.video_source === 'youtube' ? 'YOUTUBE' : 'VIDEO'}
+                                </span>
+                              )}
                               {art.placement === 'notable' && (
                                 <span className="bg-amber-600 text-white font-black text-[9px] px-2 py-0.5 uppercase tracking-widest rounded-xs shadow-2xs">
                                   NOTABLE
@@ -2893,7 +3291,7 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
                                   BREAKING
                                 </span>
                               )}
-                              {(!art.placement || art.placement === 'standard') && !art.is_lead_story && !art.is_breaking && (
+                              {!isVideoStory(art) && (!art.placement || art.placement === 'standard') && !art.is_lead_story && !art.is_breaking && (
                                 <span className="text-slate-400 text-[10px] font-mono">Standard</span>
                               )}
                             </div>

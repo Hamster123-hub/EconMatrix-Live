@@ -44,6 +44,7 @@ export const EconAcademySection: React.FC<EconAcademySectionProps> = ({ language
   const [selectedBookForDetails, setSelectedBookForDetails] = useState<EconBook | null>(null);
   const [showBookDetailModal, setShowBookDetailModal] = useState(false);
   const [showBookCheckoutModal, setShowBookCheckoutModal] = useState(false);
+  const [checkoutBook, setCheckoutBook] = useState<EconBook | null>(null);
   const [checkoutInitialTab, setCheckoutInitialTab] = useState<'checkout' | 'restore'>('checkout');
   const [bookUnlockCount, setBookUnlockCount] = useState(0);
   const [selectedFaculty, setSelectedFaculty] = useState<ScholarWriter | null>(null);
@@ -54,14 +55,26 @@ export const EconAcademySection: React.FC<EconAcademySectionProps> = ({ language
 
   useEffect(() => {
     const sanitizeBookAuthor = (b: EconBook): EconBook => {
-      const isTragic = b.id === 'book-ranul-001' || b.title?.toLowerCase().includes('tragic mis-fortune') || b.title?.toLowerCase().includes('story behind');
+      const isTragic = b.id === 'book-ranul-001' || b.title?.toLowerCase().includes('tragic mis-fortune');
       if (isTragic) {
         return { 
           ...b, 
-          author: 'Disnaka',
-          flipHtml5Url: 'https://online.fliphtml5.com/EconMatrix/asck/',
-          readOnlineUrl: 'https://online.fliphtml5.com/EconMatrix/asck/',
-          fileFormat: '3D FlipHTML5'
+          author: b.author && !b.author.toLowerCase().includes('ranul') ? b.author : 'Disnaka',
+          fileFormat: '3D FlipHTML5',
+          isPaidBook: true,
+          priceLKR: b.priceLKR || 3500,
+          allowDownload: false,
+        };
+      }
+      const isClassicalMacro = b.id === 'book-classical-macro-002';
+      if (isClassicalMacro) {
+        return {
+          ...b,
+          author: b.author || 'Disnaka',
+          fileFormat: '3D FlipHTML5',
+          isPaidBook: true,
+          priceLKR: b.priceLKR || 5000,
+          allowDownload: false,
         };
       }
       return b;
@@ -130,9 +143,15 @@ export const EconAcademySection: React.FC<EconAcademySectionProps> = ({ language
       }).catch(() => {});
     };
 
+    const handlePurchaseUpdate = () => {
+      setBookUnlockCount((prev) => prev + 1);
+    };
+
     window.addEventListener('econ_books_updated', handleBooksUpdate);
+    window.addEventListener('econ_book_purchase_updated', handlePurchaseUpdate);
     return () => {
       window.removeEventListener('econ_books_updated', handleBooksUpdate);
+      window.removeEventListener('econ_book_purchase_updated', handlePurchaseUpdate);
     };
   }, []);
 
@@ -258,8 +277,8 @@ export const EconAcademySection: React.FC<EconAcademySectionProps> = ({ language
             },
             {
               id: 'books',
-              label: 'Free Textbooks',
-              subtitle: 'Open-Access Tomes',
+              label: 'Books & Monographs',
+              subtitle: 'Paid Flipbooks & Library',
               tag: 'LIBRARY',
               icon: BookOpen,
             },
@@ -1119,13 +1138,187 @@ export const EconAcademySection: React.FC<EconAcademySectionProps> = ({ language
       )}
 
       {subTab === 'books' && (() => {
+        void bookUnlockCount;
         const featuredBook = books.find((b) => b.id === 'book-ranul-001' || b.title.toLowerCase().includes('story behind sri lanka')) || books[0];
-        const otherBooks = books.filter((b) => b?.id !== featuredBook?.id);
+        const additionalPaidBooks = books.filter((b) => b?.id !== featuredBook?.id && Boolean(b?.isPaidBook));
+        const freeLibraryBooks = books.filter((b) => b?.id !== featuredBook?.id && !b?.isPaidBook);
         const isTragicUnlocked = isBookPurchased('book-ranul-001') || isBookPurchased(featuredBook?.id || '');
         const purchaseData = getBookPurchase('book-ranul-001') || getBookPurchase(featuredBook?.id || '');
 
         return (
           <div className="space-y-8">
+            {/* PAID MONOGRAPH #2+ SHOWCASE (NEWLY PUBLISHED PAID 3D FLIPHTML5 TEXTBOOKS) */}
+            {additionalPaidBooks.map((paidBook) => {
+              const isPaidUnlocked = isBookPurchased(paidBook.id);
+              const paidPurchaseData = getBookPurchase(paidBook.id);
+              const paidPrice = paidBook.priceLKR || 5000;
+              return (
+                <div
+                  key={paidBook.id}
+                  className="bg-gradient-to-br from-[#0B1320] via-[#10203B] to-[#081426] border-2 border-amber-500/70 rounded-2xl p-6 sm:p-8 shadow-2xl relative overflow-hidden text-white space-y-6"
+                >
+                  <div className="absolute top-0 right-0 w-96 h-96 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
+                  <div className="absolute bottom-0 left-0 w-80 h-80 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4 relative z-10">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="bg-gradient-to-r from-amber-400 to-amber-500 text-slate-950 font-mono font-black text-xs uppercase tracking-wider px-3.5 py-1 rounded-full shadow-md flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5 text-slate-950 fill-slate-950" />
+                        <span>NEW PAID TEXTBOOK EDITION</span>
+                      </span>
+                      <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-xs font-mono font-bold px-2.5 py-0.5 rounded-full">
+                        {paidBook.pagesCount || 220} Pages • {paidBook.fileFormat || '3D FlipHTML5'}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {isPaidUnlocked ? (
+                        <div className="text-emerald-400 font-mono text-xs font-bold flex items-center gap-1.5 bg-emerald-950/60 border border-emerald-500/50 px-3.5 py-1 rounded-full shadow-sm">
+                          <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                          <span>License Verified • {paidPurchaseData?.customerName || 'Full Access'}</span>
+                        </div>
+                      ) : (
+                        <div className="text-amber-300 font-mono text-xs font-bold flex items-center gap-1.5 bg-amber-500/10 border border-amber-500/40 px-3.5 py-1 rounded-full shadow-sm">
+                          <Lock className="w-3.5 h-3.5 text-amber-400" />
+                          <span>Paid Access Only: <strong className="text-white">Rs. {paidPrice.toLocaleString()} LKR</strong></span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center relative z-10">
+                    <div className="lg:col-span-4 flex justify-center">
+                      <div
+                        className="relative group cursor-pointer"
+                        onClick={() => {
+                          setSelectedBookForDetails(paidBook);
+                          setShowBookDetailModal(true);
+                        }}
+                      >
+                        <img
+                          src={paidBook.coverUrl}
+                          alt={paidBook.title}
+                          className="w-52 h-72 sm:w-60 sm:h-84 object-cover rounded-xl shadow-2xl border-2 border-amber-500/50 group-hover:scale-105 transition duration-300"
+                        />
+                        <div className="absolute inset-0 bg-slate-950/50 rounded-xl opacity-0 group-hover:opacity-100 transition flex items-center justify-center p-4 text-center">
+                          <span className="bg-amber-500 text-slate-950 font-bold text-xs px-4 py-2 rounded-lg shadow-lg flex items-center gap-1.5">
+                            <BookOpen className="w-4 h-4" />
+                            <span>{isPaidUnlocked ? 'Open 3D Flipbook' : 'Inspect Overview & Unlock'}</span>
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="lg:col-span-8 space-y-4">
+                      <div className="space-y-2">
+                        <span className="text-amber-400 font-mono text-xs font-bold uppercase tracking-wider block">
+                          {paidBook.category || 'CLASSICAL MACROECONOMICS & ECOLOGICAL BOUNDS'}
+                        </span>
+                        <h2 className="font-serif font-black text-2xl sm:text-3xl lg:text-4xl text-white leading-tight tracking-tight">
+                          {paidBook.title}
+                        </h2>
+                        <p className="text-sm text-slate-300 font-mono">
+                          {paidBook.author ? <>Author: <strong className="text-white font-serif">{paidBook.author}</strong> | </> : null}
+                          Published / Edition: <strong className="text-amber-400">{paidBook.publishedYear}</strong>
+                        </p>
+                      </div>
+
+                      <p className="text-sm text-slate-300 leading-relaxed font-serif">
+                        {paidBook.description}
+                      </p>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 font-mono text-xs">
+                        <div className="bg-slate-900/90 border border-slate-800 p-2.5 rounded-lg text-center">
+                          <span className="text-slate-400 text-[10px] uppercase block">Price</span>
+                          <strong className="text-amber-400 font-bold">Rs. {paidPrice.toLocaleString()} LKR</strong>
+                        </div>
+                        <div className="bg-slate-900/90 border border-slate-800 p-2.5 rounded-lg text-center">
+                          <span className="text-slate-400 text-[10px] uppercase block">Format</span>
+                          <strong className="text-amber-400 font-bold">3D FlipHTML5</strong>
+                        </div>
+                        <div className="bg-slate-900/90 border border-slate-800 p-2.5 rounded-lg text-center">
+                          <span className="text-slate-400 text-[10px] uppercase block">Viewing</span>
+                          <strong className="text-emerald-400 font-bold">Pay-to-Read</strong>
+                        </div>
+                        <div className="bg-slate-900/90 border border-slate-800 p-2.5 rounded-lg text-center">
+                          <span className="text-slate-400 text-[10px] uppercase block">Status</span>
+                          <strong className={isPaidUnlocked ? 'text-emerald-400 font-bold' : 'text-amber-400 font-bold'}>
+                            {isPaidUnlocked ? 'Unlocked (Active)' : 'Locked (Payment Req.)'}
+                          </strong>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-3 pt-3">
+                        {isPaidUnlocked ? (
+                          <>
+                            <button
+                              onClick={() => setSelectedBook(paidBook)}
+                              className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs sm:text-sm px-6 py-3 rounded-lg shadow-xl transition cursor-pointer flex items-center gap-2"
+                            >
+                              <BookOpen className="w-4 h-4 text-slate-950" />
+                              <span>Read 3D Interactive Flipbook (Unlocked)</span>
+                            </button>
+                            <button
+                              onClick={() => {
+                                setSelectedBookForDetails(paidBook);
+                                setShowBookDetailModal(true);
+                              }}
+                              className="bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/40 font-bold text-xs sm:text-sm px-4 py-3 rounded-lg transition cursor-pointer flex items-center gap-2"
+                            >
+                              <FileText className="w-4 h-4 text-amber-400" />
+                              <span>View Overview &amp; Topics</span>
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              onClick={() => {
+                                setCheckoutBook(paidBook);
+                                setCheckoutInitialTab('checkout');
+                                setShowBookCheckoutModal(true);
+                              }}
+                              className="bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black text-xs sm:text-sm px-6 py-3 rounded-lg shadow-xl transition cursor-pointer flex items-center gap-2"
+                            >
+                              <Lock className="w-4 h-4 text-slate-950" />
+                              <span>Unlock Full Book (Rs. {paidPrice.toLocaleString()} LKR)</span>
+                            </button>
+
+                            <button
+                              onClick={() => {
+                                setSelectedBookForDetails(paidBook);
+                                setShowBookDetailModal(true);
+                              }}
+                              className="bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/40 font-bold text-xs sm:text-sm px-4 py-3 rounded-lg transition cursor-pointer flex items-center gap-2"
+                            >
+                              <FileText className="w-4 h-4 text-amber-400" />
+                              <span>Book Overview (Free)</span>
+                            </button>
+
+                            <button
+                              onClick={() => {
+                                setCheckoutBook(paidBook);
+                                setCheckoutInitialTab('restore');
+                                setShowBookCheckoutModal(true);
+                              }}
+                              className="bg-slate-900 hover:bg-slate-800 text-sky-300 border border-sky-600/40 font-bold text-xs sm:text-sm px-4 py-3 rounded-lg transition cursor-pointer flex items-center gap-2"
+                            >
+                              <KeyRound className="w-4 h-4 text-sky-400" />
+                              <span>Already Paid? Restore</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2 text-[11px] font-mono text-slate-400 pt-1 select-none">
+                        <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0" />
+                        <span>Strict Payment-Gated 3D FlipHTML5 Reader • Viewing unlocks immediately after payment confirmation. Downloading is disabled.</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+
             {/* BIG HERO FEATURED TILE FOR THE MONETARY TREATISE */}
             {featuredBook && (
               <div className="bg-gradient-to-br from-[#0B1320] via-[#0F1E36] to-[#0A1728] border-2 border-amber-500/60 rounded-2xl p-6 sm:p-8 shadow-2xl relative overflow-hidden text-white space-y-6">
@@ -1153,7 +1346,7 @@ export const EconAcademySection: React.FC<EconAcademySectionProps> = ({ language
                     ) : (
                       <div className="text-amber-300 font-mono text-xs font-bold flex items-center gap-1.5 bg-amber-500/10 border border-amber-500/40 px-3.5 py-1 rounded-full shadow-sm">
                         <Lock className="w-3.5 h-3.5 text-amber-400" />
-                        <span>Paid Monograph: <strong className="text-white">Rs. 3,500 LKR</strong></span>
+                        <span>Paid Monograph: <strong className="text-white">Rs. {(featuredBook.priceLKR || 3500).toLocaleString()} LKR</strong></span>
                       </div>
                     )}
                   </div>
@@ -1223,7 +1416,7 @@ export const EconAcademySection: React.FC<EconAcademySectionProps> = ({ language
                       <div className="bg-slate-900/90 border border-slate-800 p-2.5 rounded-lg text-center">
                         <span className="text-slate-400 text-[10px] uppercase block">Access</span>
                         <strong className={isTragicUnlocked ? "text-emerald-400 font-bold" : "text-amber-400 font-bold"}>
-                          {isTragicUnlocked ? "Unlocked (Active)" : "Rs. 3,500 (Free Outline)"}
+                          {isTragicUnlocked ? "Unlocked (Active)" : `Rs. ${(featuredBook.priceLKR || 3500).toLocaleString()} (Free Outline)`}
                         </strong>
                       </div>
                     </div>
@@ -1233,17 +1426,7 @@ export const EconAcademySection: React.FC<EconAcademySectionProps> = ({ language
                       {isTragicUnlocked ? (
                         <>
                           <button
-                            onClick={() => {
-                              const bookWithFlip = {
-                                ...featuredBook,
-                                flipHtml5Url: 'https://online.fliphtml5.com/EconMatrix/asck/',
-                                readOnlineUrl: 'https://online.fliphtml5.com/EconMatrix/asck/',
-                                priceLKR: 3500,
-                                isPaidBook: true,
-                                allowDownload: false,
-                              };
-                              setSelectedBook(bookWithFlip);
-                            }}
+                            onClick={() => setSelectedBook(featuredBook)}
                             className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs sm:text-sm px-6 py-3 rounded-lg shadow-xl transition cursor-pointer flex items-center gap-2"
                           >
                             <BookOpen className="w-4 h-4 text-slate-950" />
@@ -1252,15 +1435,7 @@ export const EconAcademySection: React.FC<EconAcademySectionProps> = ({ language
 
                           <button
                             onClick={() => {
-                              const bookWithFlip = {
-                                ...featuredBook,
-                                flipHtml5Url: 'https://online.fliphtml5.com/EconMatrix/asck/',
-                                readOnlineUrl: 'https://online.fliphtml5.com/EconMatrix/asck/',
-                                priceLKR: 3500,
-                                isPaidBook: true,
-                                allowDownload: false,
-                              };
-                              setSelectedBookForDetails(bookWithFlip);
+                              setSelectedBookForDetails(featuredBook);
                               setShowBookDetailModal(true);
                             }}
                             className="bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/40 font-bold text-xs sm:text-sm px-4 py-3 rounded-lg transition cursor-pointer flex items-center gap-2"
@@ -1273,26 +1448,19 @@ export const EconAcademySection: React.FC<EconAcademySectionProps> = ({ language
                         <>
                           <button
                             onClick={() => {
+                              setCheckoutBook(featuredBook);
                               setCheckoutInitialTab('checkout');
                               setShowBookCheckoutModal(true);
                             }}
                             className="bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black text-xs sm:text-sm px-6 py-3 rounded-lg shadow-xl transition cursor-pointer flex items-center gap-2"
                           >
                             <Lock className="w-4 h-4 text-slate-950" />
-                            <span>Unlock Full Book (Rs. 3,500 LKR)</span>
+                            <span>Unlock Full Book (Rs. {(featuredBook.priceLKR || 3500).toLocaleString()} LKR)</span>
                           </button>
 
                           <button
                             onClick={() => {
-                              const bookWithFlip = {
-                                ...featuredBook,
-                                flipHtml5Url: 'https://online.fliphtml5.com/EconMatrix/asck/',
-                                readOnlineUrl: 'https://online.fliphtml5.com/EconMatrix/asck/',
-                                priceLKR: 3500,
-                                isPaidBook: true,
-                                allowDownload: false,
-                              };
-                              setSelectedBookForDetails(bookWithFlip);
+                              setSelectedBookForDetails(featuredBook);
                               setShowBookDetailModal(true);
                             }}
                             className="bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/40 font-bold text-xs sm:text-sm px-4 py-3 rounded-lg transition cursor-pointer flex items-center gap-2"
@@ -1303,6 +1471,7 @@ export const EconAcademySection: React.FC<EconAcademySectionProps> = ({ language
 
                           <button
                             onClick={() => {
+                              setCheckoutBook(featuredBook);
                               setCheckoutInitialTab('restore');
                               setShowBookCheckoutModal(true);
                             }}
@@ -1325,49 +1494,63 @@ export const EconAcademySection: React.FC<EconAcademySectionProps> = ({ language
               </div>
             )}
 
-            {/* REST OF THE BOOKS LIST BELOW */}
-            {otherBooks.length > 0 && (
+            {/* FREE CLASSICAL & OPEN-ACCESS LIBRARY BELOW */}
+            {freeLibraryBooks.length > 0 && (
               <div className="space-y-4 pt-4 border-t border-slate-200">
                 <h3 className="font-serif font-bold text-lg text-slate-900 flex items-center gap-2">
                   <BookOpen className="w-5 h-5 text-amber-800" />
-                  <span>Classical & Modern Policy Literature Library</span>
+                  <span>Classical &amp; Modern Policy Literature Library (Open Access)</span>
                 </h3>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-                  {otherBooks.map((b) => (
-                    <div
-                      key={b.id}
-                      onClick={() => {
-                        setSelectedBookForDetails(b);
-                        setShowBookDetailModal(true);
-                      }}
-                      className="bg-white border border-[#E5E2DC] rounded-xl p-5 flex gap-4 shadow-2xs hover:border-amber-700 transition cursor-pointer group hover:shadow-lg"
-                    >
-                      <img src={b.coverUrl} alt={b.title} className="w-28 h-40 object-cover rounded shadow border shrink-0 group-hover:scale-105 transition" />
-                      <div className="flex flex-col justify-between flex-1">
-                        <div>
-                          <span className="text-[10px] font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded uppercase font-mono">
-                            {b.category}
-                          </span>
-                          <h4 className="font-serif font-bold text-base text-gray-900 group-hover:text-amber-800 transition mt-1">{b.title}</h4>
-                          <p className="text-xs text-gray-600 font-medium">{b.author && !b.author.toLowerCase().includes('ranul') ? `By ${b.author} ` : ''}({b.publishedYear})</p>
-                          <p className="text-xs text-gray-500 line-clamp-2 mt-2">{b.description}</p>
-                        </div>
-                        <div className="flex flex-wrap gap-2 pt-2" onClick={(e) => e.stopPropagation()}>
-                          <button
-                            onClick={() => {
-                              setSelectedBookForDetails(b);
-                              setShowBookDetailModal(true);
-                            }}
-                            className="bg-amber-800 hover:bg-amber-900 text-white text-xs font-bold px-3 py-1.5 rounded flex items-center gap-1.5 transition cursor-pointer shadow-xs"
-                          >
-                            <BookOpen className="w-3.5 h-3.5" />
-                            <span>Read & View Book</span>
-                          </button>
+                  {freeLibraryBooks.map((b) => {
+                    const hasFlip = Boolean(b.flipHtml5Url || b.readOnlineUrl?.includes('fliphtml5.com') || b.fileFormat?.toLowerCase().includes('fliphtml5'));
+                    return (
+                      <div
+                        key={b.id}
+                        onClick={() => {
+                          setSelectedBookForDetails(b);
+                          setShowBookDetailModal(true);
+                        }}
+                        className="bg-white border border-[#E5E2DC] hover:border-amber-700 rounded-xl p-5 flex gap-4 shadow-2xs transition cursor-pointer group hover:shadow-lg"
+                      >
+                        <img src={b.coverUrl} alt={b.title} className="w-28 h-40 object-cover rounded shadow border shrink-0 group-hover:scale-105 transition" />
+                        <div className="flex flex-col justify-between flex-1 min-w-0">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded uppercase font-mono bg-amber-100 text-amber-900">
+                                {b.category}
+                              </span>
+                              {hasFlip && (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded uppercase font-mono bg-emerald-500/20 text-emerald-700 border border-emerald-500/40">
+                                  3D FlipHTML5
+                                </span>
+                              )}
+                            </div>
+                            <h4 className="font-serif font-bold text-base text-gray-900 group-hover:text-amber-800 transition mt-1.5">
+                              {b.title}
+                            </h4>
+                            <p className="text-xs font-medium text-gray-600">
+                              {b.author && !b.author.toLowerCase().includes('ranul') ? `By ${b.author} ` : ''}({b.publishedYear})
+                            </p>
+                            <p className="text-xs line-clamp-2 mt-2 text-gray-500">{b.description}</p>
+                          </div>
+                          <div className="flex flex-wrap gap-2 pt-3" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              onClick={() => {
+                                setSelectedBookForDetails(b);
+                                setShowBookDetailModal(true);
+                              }}
+                              className="bg-amber-800 hover:bg-amber-900 text-white text-xs font-bold px-3 py-1.5 rounded flex items-center gap-1.5 transition cursor-pointer shadow-xs"
+                            >
+                              <BookOpen className="w-3.5 h-3.5" />
+                              <span>{hasFlip ? 'Read 3D Flipbook' : 'Read & View Book'}</span>
+                            </button>
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -1423,75 +1606,45 @@ export const EconAcademySection: React.FC<EconAcademySectionProps> = ({ language
       />
 
       {/* Instant Payment & Checkout Modal */}
-      {showBookCheckoutModal && (
-        <BookCheckoutModal
-          isOpen={showBookCheckoutModal}
-          onClose={() => setShowBookCheckoutModal(false)}
-          book={
-            books.find((b) => b.id === 'book-ranul-001') || {
-              id: 'book-ranul-001',
-              title: "THE STORY BEHIND SRI LANKA'S TRAGIC MIS-FORTUNE",
-              author: 'Disnaka',
-              publishedYear: '2025',
-              category: 'Central Banking & Monetary Policy',
-              coverUrl: 'https://images.unsplash.com/photo-1590283603385-17ffb3a7f29f?auto=format&fit=crop&w=600&q=80',
-              downloadUrl: '',
-              readOnlineUrl: 'https://online.fliphtml5.com/EconMatrix/asck/',
-              flipHtml5Url: 'https://online.fliphtml5.com/EconMatrix/asck/',
-              description: "A Nation Held at Ransom by Its Own Central Bank. The comprehensive 191-page treatise analyzing central bank plumbing, Open Market Operations, the Impossible Trinity, Balance of Payments, and Sri Lanka's transition to the single Overnight Policy Rate (OPR).",
-              pagesCount: 191,
-              fileFormat: '3D FlipHTML5',
-              priceLKR: 3500,
-              isPaidBook: true,
-              allowDownload: false,
-            }
-          }
-          onSuccess={(purchase) => {
-            setShowBookCheckoutModal(false);
-            setBookUnlockCount((prev) => prev + 1);
-            // Launch the 3D Flipbook directly
-            setSelectedBook({
-              id: 'book-ranul-001',
-              title: "THE STORY BEHIND SRI LANKA'S TRAGIC MIS-FORTUNE",
-              author: 'Disnaka',
-              publishedYear: '2025',
-              category: 'Central Banking & Monetary Policy',
-              coverUrl: 'https://images.unsplash.com/photo-1590283603385-17ffb3a7f29f?auto=format&fit=crop&w=600&q=80',
-              downloadUrl: '',
-              readOnlineUrl: 'https://online.fliphtml5.com/EconMatrix/asck/',
-              flipHtml5Url: 'https://online.fliphtml5.com/EconMatrix/asck/',
-              description: "A Nation Held at Ransom by Its Own Central Bank. The comprehensive 191-page treatise analyzing central bank plumbing, Open Market Operations, the Impossible Trinity, Balance of Payments, and Sri Lanka's transition to the single Overnight Policy Rate (OPR).",
-              pagesCount: 191,
-              fileFormat: '3D FlipHTML5',
-              priceLKR: 3500,
-              isPaidBook: true,
-              allowDownload: false,
-            });
-          }}
-          onViewTableOfContents={() => {
-            setShowBookCheckoutModal(false);
-            const targetBook = books.find((b) => b.id === 'book-ranul-001') || {
-              id: 'book-ranul-001',
-              title: "THE STORY BEHIND SRI LANKA'S TRAGIC MIS-FORTUNE",
-              author: 'Disnaka',
-              publishedYear: '2025',
-              category: 'Central Banking & Monetary Policy',
-              coverUrl: 'https://images.unsplash.com/photo-1590283603385-17ffb3a7f29f?auto=format&fit=crop&w=600&q=80',
-              downloadUrl: '',
-              readOnlineUrl: 'https://online.fliphtml5.com/EconMatrix/asck/',
-              flipHtml5Url: 'https://online.fliphtml5.com/EconMatrix/asck/',
-              description: "A Nation Held at Ransom by Its Own Central Bank. The comprehensive 191-page treatise analyzing central bank plumbing, Open Market Operations, the Impossible Trinity, Balance of Payments, and Sri Lanka's transition to the single Overnight Policy Rate (OPR).",
-              pagesCount: 191,
-              fileFormat: '3D FlipHTML5',
-              priceLKR: 3500,
-              isPaidBook: true,
-              allowDownload: false,
-            };
-            setSelectedBookForDetails(targetBook);
-            setShowBookDetailModal(true);
-          }}
-        />
-      )}
+      {showBookCheckoutModal && (() => {
+        const activeCheckoutBook: EconBook = checkoutBook || books.find((b) => b.id === 'book-ranul-001') || {
+          id: 'book-ranul-001',
+          title: "THE STORY BEHIND SRI LANKA'S TRAGIC MIS-FORTUNE",
+          author: 'Disnaka',
+          publishedYear: '2025',
+          category: 'Central Banking & Monetary Policy',
+          coverUrl: 'https://images.unsplash.com/photo-1590283603385-17ffb3a7f29f?auto=format&fit=crop&w=600&q=80',
+          downloadUrl: '',
+          readOnlineUrl: '',
+          description: "A Nation Held at Ransom by Its Own Central Bank. The comprehensive 191-page treatise analyzing central bank plumbing, Open Market Operations, the Impossible Trinity, Balance of Payments, and Sri Lanka's transition to the single Overnight Policy Rate (OPR).",
+          pagesCount: 191,
+          fileFormat: '3D FlipHTML5',
+          priceLKR: 3500,
+          isPaidBook: true,
+          allowDownload: false,
+        };
+        return (
+          <BookCheckoutModal
+            isOpen={showBookCheckoutModal}
+            onClose={() => setShowBookCheckoutModal(false)}
+            book={activeCheckoutBook}
+            initialTab={checkoutInitialTab}
+            onSuccess={(purchase) => {
+              setShowBookCheckoutModal(false);
+              setBookUnlockCount((prev) => prev + 1);
+              setSelectedBook({
+                ...activeCheckoutBook,
+                flipHtml5Url: purchase?.flipHtml5Url || activeCheckoutBook.flipHtml5Url,
+              });
+            }}
+            onViewTableOfContents={() => {
+              setShowBookCheckoutModal(false);
+              setSelectedBookForDetails(activeCheckoutBook);
+              setShowBookDetailModal(true);
+            }}
+          />
+        );
+      })()}
     </div>
   );
 };

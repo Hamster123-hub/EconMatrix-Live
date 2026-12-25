@@ -11,6 +11,7 @@ import { INITIAL_LANKA_INK_CREATIONS, INITIAL_LANKA_INK_ARTISANS, INITIAL_LANKA_
 import { INITIAL_CBSL_MONTHLY_DATA } from './src/data/cbslMonthlyData';
 import { Article, StoryInlineImage, StockTicker, Author, MediaAsset, ScholarWriter, EconMediaContent, EconBook, EconScholarArticle, EconCourse, Lesson, AdCampaign, AdSlotLocation, AdSlotPricing, AdStatus, AdEmailLog, LankaInkCreation, LankaInkArtisan, LankaInkInterview, LankaInkOrder, WhatsAppGroup, WhatsAppPushLog, EmployeeRecord, PublisherSubmission, PayoutRecord, TaxInvoice, PayrollRecord, ErpApiConfig, TuitionReceipt, CbslMonthlyIndicator, AccountingLedgerEntry, CustomAccountingEntry, PaymentGatewayConfig } from './src/types';
 import { generateArticleBothTranslations, translateFinancialArticle } from './src/utils/financialTranslator';
+import { parseVideoInput } from './src/utils/videoUtils';
 
 interface ServerForexRate {
   currency: string;
@@ -661,10 +662,21 @@ function loadStoresFromDisk() {
       if (Array.isArray(parsed.econMediaStore) && parsed.econMediaStore.length > 0) econMediaStore = parsed.econMediaStore;
       if (Array.isArray(parsed.econBooksStore) && parsed.econBooksStore.length > 0) {
         econBooksStore = parsed.econBooksStore.map((b: EconBook) => {
-          if (b.id === 'book-ranul-001' || (b.title && b.title.toUpperCase().includes('TRAGIC MIS-FORTUNE')) || (b.author && b.author.toLowerCase().includes('ranul'))) {
-            return { ...b, author: '' };
+          if (b.id === 'book-ranul-001' || (b.title && b.title.toUpperCase().includes('TRAGIC MIS-FORTUNE'))) {
+            return { ...b, author: b.author && !b.author.toLowerCase().includes('ranul') ? b.author : 'Disnaka' };
           }
           return b;
+        });
+        // Ensure newly added paid seed books from INITIAL_ECON_BOOKS are merged into existing disk store
+        INITIAL_ECON_BOOKS.filter((seed) => seed.isPaidBook).forEach((seedBook) => {
+          if (!econBooksStore.some((b) => b.id === seedBook.id)) {
+            const firstIdx = econBooksStore.findIndex((b) => b.id === 'book-ranul-001');
+            if (firstIdx >= 0) {
+              econBooksStore.splice(firstIdx + 1, 0, { ...seedBook });
+            } else {
+              econBooksStore.unshift({ ...seedBook });
+            }
+          }
         });
       }
       if (Array.isArray(parsed.econArticlesStore) && parsed.econArticlesStore.length > 0) econArticlesStore = parsed.econArticlesStore;
@@ -1095,6 +1107,10 @@ async function startServer() {
         res.setHeader('Cache-Control', 'public, max-age=86400');
         return res.redirect(302, inlineUrl);
       }
+    }
+    // For missing video uploads, return clean 404 instead of redirecting to an image
+    if (/\.(mp4|webm|mov|m4v|ogg|ogv)$/i.test(fileName)) {
+      return res.status(404).json({ success: false, error: 'Video file not found on server.' });
     }
     // Always return a valid image redirect for missing upload files - never fall through to HTML!
     res.setHeader('Cache-Control', 'public, max-age=86400');
@@ -2291,6 +2307,18 @@ Return strictly a JSON object with this exact structure:
         isSubscriptionOnly,
         is_subscription_only,
         isPremium,
+        content_type,
+        contentType,
+        video_url,
+        videoUrl,
+        video_embed_url,
+        videoEmbedUrl,
+        video_source,
+        videoSource,
+        video_duration,
+        videoDuration,
+        video_caption,
+        videoCaption,
       } = req.body;
 
       if (!title || !title.trim()) {
@@ -2298,37 +2326,70 @@ Return strictly a JSON object with this exact structure:
         return;
       }
 
+      const rawVideoInput = String(video_url || videoUrl || video_embed_url || videoEmbedUrl || '').trim();
+      const parsedVideo = rawVideoInput ? parseVideoInput(rawVideoInput) : null;
+      const requestedContentType = content_type || contentType;
+      const resolvedContentType: 'article' | 'video' =
+        requestedContentType === 'video' ? 'video' : 'article';
+
+      if (resolvedContentType === 'video' && (!rawVideoInput || !parsedVideo?.isValid)) {
+        res.status(400).json({
+          success: false,
+          error: 'Please provide a valid YouTube link/embed code or upload a video file before publishing a video dispatch.',
+        });
+        return;
+      }
+
+      const effectiveBody = (body || '').trim() || (resolvedContentType === 'video' ? (deck ? deck.trim() : title.trim()) : '');
       const primaryCat = (categories && categories[0]) || category || 'ECONOMY';
       const postStatus = status || 'published';
       const postDate = scheduledDate || new Date().toISOString();
       const isSubOnly = Boolean(isSubscriptionOnly || is_subscription_only || isPremium);
 
+      const resolvedImageUrl =
+        imageUrl && String(imageUrl).trim()
+          ? String(imageUrl).trim()
+          : parsedVideo?.thumbnailUrl
+            ? parsedVideo.thumbnailUrl
+            : 'https://images.unsplash.com/photo-1611974789855-9c2a0a7236a3?auto=format&fit=crop&w=1200&q=80';
+
       const translations = await generateArticleTranslations(
         title.trim(),
         deck ? deck.trim() : title.trim(),
-        (body || '').trim(),
+        effectiveBody,
         String(primaryCat).toUpperCase()
       );
+
+      const authorParts = authorName && String(authorName).trim()
+        ? String(authorName).trim().split(/\s+/)
+        : [];
+      const resolvedAuthors: Author[] = authorParts.length > 0
+        ? [{
+            ...INITIAL_AUTHORS[0],
+            first_name: authorParts[0],
+            last_name: authorParts.slice(1).join(' ') || 'Desk',
+          }]
+        : [INITIAL_AUTHORS[0]];
 
       const newArticle: Article = {
         article_id: Date.now(),
         title: title.trim(),
         slug: title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || `story-${Date.now()}`,
         deck: deck ? deck.trim() : title.trim(),
-        body: (body || '').trim(),
+        body: effectiveBody,
         primary_category: String(primaryCat).toUpperCase(),
         translations: translations || undefined,
         status: postStatus,
         is_lead_story: Boolean(req.body.isLeadStory || req.body.is_lead_story),
         is_breaking: Boolean(isBreaking),
         is_featured: Boolean(isFeatured),
-        featured_image_url: imageUrl && imageUrl.trim() ? imageUrl.trim() : 'https://images.unsplash.com/photo-1611974789855-9c2a0a7236a3?auto=format&fit=crop&w=1200&q=80',
+        featured_image_url: resolvedImageUrl,
         image_caption: req.body.imageCaption ? String(req.body.imageCaption).trim() : req.body.image_caption ? String(req.body.image_caption).trim() : '',
-        reading_time_minutes: Math.max(2, Math.ceil((body || title).trim().split(' ').length / 200)),
+        reading_time_minutes: Math.max(2, Math.ceil((effectiveBody || title).trim().split(/\s+/).length / 200)),
         view_count: 1,
         published_at: postDate,
         created_at: new Date().toISOString(),
-        authors: [INITIAL_AUTHORS[0]],
+        authors: resolvedAuthors,
         is_subscription_only: isSubOnly,
         is_premium: isSubOnly,
         placement: req.body.placement || (req.body.isLeadStory || req.body.is_lead_story ? 'lead' : 'standard'),
@@ -2337,8 +2398,14 @@ Return strictly a JSON object with this exact structure:
         is_spotlight: req.body.placement === 'spotlight',
         inline_images: (req.body.inline_images && Array.isArray(req.body.inline_images))
           ? req.body.inline_images
-          : extractStoryInlineImages((body || '').trim()),
+          : extractStoryInlineImages(effectiveBody),
         gallery: req.body.gallery || undefined,
+        content_type: resolvedContentType,
+        video_url: parsedVideo?.isValid ? (parsedVideo.watchUrl || parsedVideo.directUrl || rawVideoInput) : undefined,
+        video_embed_url: parsedVideo?.isValid ? (parsedVideo.embedUrl || parsedVideo.directUrl || rawVideoInput) : undefined,
+        video_source: parsedVideo?.isValid ? (video_source || videoSource || parsedVideo.source || undefined) : undefined,
+        video_duration: (video_duration || videoDuration) ? String(video_duration || videoDuration).trim() : undefined,
+        video_caption: (video_caption || videoCaption) ? String(video_caption || videoCaption).trim() : undefined,
       };
 
       if (newArticle.is_lead_story || newArticle.placement === 'lead') {
@@ -2504,6 +2571,12 @@ Return strictly a JSON object with this exact structure:
       editor_name,
       inline_images,
       gallery,
+      content_type,
+      video_url,
+      video_embed_url,
+      video_source,
+      video_duration,
+      video_caption,
     } = req.body;
 
     const targetIdStr = String(article_id);
@@ -2531,6 +2604,40 @@ Return strictly a JSON object with this exact structure:
     if (inline_images !== undefined && Array.isArray(inline_images)) target.inline_images = inline_images;
     if (gallery !== undefined && Array.isArray(gallery)) target.gallery = gallery;
     if (translations !== undefined) target.translations = translations;
+
+    // Handle Video & YouTube fields cleanly
+    if (content_type !== undefined) {
+      target.content_type = content_type === 'video' ? 'video' : 'article';
+    }
+    if (video_url !== undefined || video_embed_url !== undefined) {
+      const rawVideo = String(video_url ?? video_embed_url ?? '').trim();
+      if (!rawVideo) {
+        target.video_url = undefined;
+        target.video_embed_url = undefined;
+        target.video_source = undefined;
+        if (target.content_type === 'video') target.content_type = 'article';
+      } else {
+        const parsed = parseVideoInput(rawVideo);
+        if (parsed.isValid) {
+          target.video_url = parsed.watchUrl || parsed.directUrl || rawVideo;
+          target.video_embed_url = parsed.embedUrl || parsed.directUrl || rawVideo;
+          target.video_source = video_source || parsed.source || undefined;
+          if (!target.featured_image_url && parsed.thumbnailUrl) {
+            target.featured_image_url = parsed.thumbnailUrl;
+          }
+        } else {
+          target.video_url = rawVideo;
+          target.video_embed_url = video_embed_url ? String(video_embed_url).trim() : rawVideo;
+          if (video_source !== undefined) target.video_source = video_source;
+        }
+      }
+    }
+    if (video_duration !== undefined) {
+      target.video_duration = String(video_duration).trim() || undefined;
+    }
+    if (video_caption !== undefined) {
+      target.video_caption = String(video_caption).trim() || undefined;
+    }
 
     // Handle placement & lead story
     const effectivePlacement = placement || (is_lead_story ? 'lead' : target.placement || 'standard');
@@ -4056,22 +4163,72 @@ Return strictly a JSON object with this exact structure:
     res.json({ success: true, media: newMedia, message: 'Video lecture / podcast broadcast live on Econ Academy!' });
   });
 
+  const extractFlipHtml5Url = (raw?: unknown): string | undefined => {
+    if (typeof raw !== 'string') return undefined;
+    let val = raw.trim();
+    if (!val) return undefined;
+    const iframeMatch = val.match(/src=["']([^"']+)["']/i);
+    if (iframeMatch && iframeMatch[1]) {
+      val = iframeMatch[1].trim();
+    }
+    return val || undefined;
+  };
+
+  const resolveCanonicalBook = (b: EconBook): EconBook => {
+    if (b.id === 'book-ranul-001' || (b.title && b.title.toUpperCase().includes('TRAGIC MIS-FORTUNE'))) {
+      const resolvedFlip = extractFlipHtml5Url(b.flipHtml5Url) || (b.readOnlineUrl?.includes('fliphtml5.com') ? extractFlipHtml5Url(b.readOnlineUrl) : undefined) || 'https://online.fliphtml5.com/EconMatrix/asck/';
+      const copy: EconBook = {
+        ...b,
+        author: b.author && !b.author.toLowerCase().includes('ranul') ? b.author : 'Disnaka',
+        downloadUrl: '',
+        readOnlineUrl: resolvedFlip,
+        flipHtml5Url: resolvedFlip,
+        fileFormat: '3D FlipHTML5',
+        priceLKR: b.priceLKR && b.priceLKR > 0 ? b.priceLKR : 3500,
+        isPaidBook: true,
+        allowDownload: false,
+      };
+      delete (copy as any).pages;
+      return copy;
+    }
+    if (b.id === 'book-classical-macro-002') {
+      const resolvedFlip = extractFlipHtml5Url(b.flipHtml5Url) || (b.readOnlineUrl?.includes('fliphtml5.com') ? extractFlipHtml5Url(b.readOnlineUrl) : undefined) || 'https://online.fliphtml5.com/EconMatrix/wrie/';
+      const copy: EconBook = {
+        ...b,
+        author: b.author || 'Disnaka',
+        downloadUrl: '',
+        readOnlineUrl: resolvedFlip,
+        flipHtml5Url: resolvedFlip,
+        fileFormat: '3D FlipHTML5',
+        priceLKR: b.priceLKR && b.priceLKR > 0 ? b.priceLKR : 5000,
+        isPaidBook: true,
+        allowDownload: false,
+      };
+      delete (copy as any).pages;
+      return copy;
+    }
+    const cleanFlip = extractFlipHtml5Url(b.flipHtml5Url) || (b.readOnlineUrl?.includes('fliphtml5.com') ? extractFlipHtml5Url(b.readOnlineUrl) : undefined);
+    if (cleanFlip && cleanFlip !== b.flipHtml5Url) {
+      return { ...b, flipHtml5Url: cleanFlip, readOnlineUrl: cleanFlip };
+    }
+    return b;
+  };
+
   app.get('/api/econ-books', (req, res) => {
-    const sanitizedBooks = econBooksStore.map((b) => {
-      if (b.id === 'book-ranul-001' || (b.title && b.title.toUpperCase().includes('TRAGIC MIS-FORTUNE')) || (b.author && b.author.toLowerCase().includes('ranul'))) {
-        const copy = { 
-          ...b, 
-          author: 'Disnaka', 
-          downloadUrl: '', 
-          readOnlineUrl: 'https://online.fliphtml5.com/EconMatrix/asck/', 
-          flipHtml5Url: 'https://online.fliphtml5.com/EconMatrix/asck/',
-          fileFormat: '3D FlipHTML5',
-          priceLKR: 3500,
-          isPaidBook: true,
-          allowDownload: false,
+    const isAdminRequest = req.query.admin === 'true';
+    const sanitizedBooks = econBooksStore.map((raw) => {
+      const b = resolveCanonicalBook(raw);
+      // Strict Payment Gate: Never expose paid book FlipHTML5 URLs in public catalog responses
+      if (b.isPaidBook && !isAdminRequest) {
+        const lockedCopy: EconBook = {
+          ...b,
+          downloadUrl: '',
+          readOnlineUrl: '',
+          flipHtml5Url: undefined,
         };
-        delete (copy as any).pages;
-        return copy;
+        delete (lockedCopy as any).pages;
+        delete (lockedCopy as any).fullRawText;
+        return lockedCopy;
       }
       return b;
     });
@@ -4079,32 +4236,61 @@ Return strictly a JSON object with this exact structure:
   });
 
   app.post('/api/econ-books/publish', (req, res) => {
-    const { id, title, author, publishedYear, category, coverUrl, downloadUrl, readOnlineUrl, flipHtml5Url, description, pagesCount, fileFormat, pages, fullRawText } = req.body;
+    const {
+      id,
+      title,
+      author,
+      publishedYear,
+      category,
+      coverUrl,
+      downloadUrl,
+      readOnlineUrl,
+      flipHtml5Url,
+      description,
+      pagesCount,
+      fileFormat,
+      pages,
+      fullRawText,
+      isPaidBook,
+      priceLKR,
+      allowDownload,
+    } = req.body;
     if (!title || !author) {
       res.status(400).json({ success: false, error: 'Book Title and Author name are required.' });
       return;
     }
 
     const calculatedPagesCount = Array.isArray(pages) && pages.length > 0 ? pages.length : (Number(pagesCount) || 191);
+    const cleanedFlipUrl = extractFlipHtml5Url(flipHtml5Url) || (typeof readOnlineUrl === 'string' && readOnlineUrl.includes('fliphtml5.com') ? extractFlipHtml5Url(readOnlineUrl) : undefined);
+    const paid = Boolean(isPaidBook);
+    const resolvedPrice = paid ? (Number(priceLKR) > 0 ? Number(priceLKR) : 3500) : 0;
+    const resolvedAllowDownload = paid ? Boolean(allowDownload === true) : (allowDownload !== false);
+    const resolvedFormat = fileFormat || (cleanedFlipUrl ? '3D FlipHTML5' : 'PDF');
+    const resolvedDownloadUrl = paid && !resolvedAllowDownload ? '' : (downloadUrl || '');
 
     if (id) {
       const existingIdx = econBooksStore.findIndex((b) => b.id === id);
       if (existingIdx >= 0) {
+        const existing = econBooksStore[existingIdx];
+        const nextFlipUrl = cleanedFlipUrl !== undefined ? cleanedFlipUrl : existing.flipHtml5Url;
         econBooksStore[existingIdx] = {
-          ...econBooksStore[existingIdx],
+          ...existing,
           title,
           author,
-          publishedYear: publishedYear || '2026',
-          category: category || 'Monetary Economics',
-          coverUrl: coverUrl || econBooksStore[existingIdx].coverUrl,
-          downloadUrl: downloadUrl || econBooksStore[existingIdx].downloadUrl,
-          readOnlineUrl: readOnlineUrl || flipHtml5Url || downloadUrl || '#',
-          flipHtml5Url: flipHtml5Url || (readOnlineUrl?.includes('fliphtml5.com') ? readOnlineUrl : econBooksStore[existingIdx].flipHtml5Url),
+          publishedYear: publishedYear || existing.publishedYear || '2026',
+          category: category || existing.category || 'Monetary Economics',
+          coverUrl: coverUrl || existing.coverUrl,
+          downloadUrl: paid && !resolvedAllowDownload ? '' : (downloadUrl !== undefined ? downloadUrl : existing.downloadUrl),
+          readOnlineUrl: nextFlipUrl || (typeof readOnlineUrl === 'string' && readOnlineUrl.trim() ? readOnlineUrl.trim() : '') || (paid && !resolvedAllowDownload ? '' : downloadUrl) || existing.readOnlineUrl || '#',
+          flipHtml5Url: nextFlipUrl,
           description: description || title,
           pagesCount: calculatedPagesCount,
-          fileFormat: fileFormat || 'PDF',
-          pages: Array.isArray(pages) && pages.length > 0 ? pages : econBooksStore[existingIdx].pages,
-          fullRawText: fullRawText || econBooksStore[existingIdx].fullRawText,
+          fileFormat: fileFormat || (nextFlipUrl ? '3D FlipHTML5' : existing.fileFormat || 'PDF'),
+          isPaidBook: isPaidBook !== undefined ? paid : existing.isPaidBook,
+          priceLKR: isPaidBook !== undefined ? resolvedPrice : (priceLKR !== undefined ? Number(priceLKR) : existing.priceLKR),
+          allowDownload: allowDownload !== undefined ? resolvedAllowDownload : (isPaidBook !== undefined ? resolvedAllowDownload : existing.allowDownload),
+          pages: Array.isArray(pages) && pages.length > 0 ? pages : existing.pages,
+          fullRawText: fullRawText !== undefined ? fullRawText : existing.fullRawText,
         };
         saveStoresToDisk();
         res.json({ success: true, book: econBooksStore[existingIdx], message: 'Book updated successfully!' });
@@ -4119,47 +4305,84 @@ Return strictly a JSON object with this exact structure:
       publishedYear: publishedYear || '2026',
       category: category || 'Monetary Economics',
       coverUrl: coverUrl || 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&w=800&q=80',
-      downloadUrl: downloadUrl || '#',
-      readOnlineUrl: readOnlineUrl || flipHtml5Url || downloadUrl || '#',
-      flipHtml5Url: flipHtml5Url || (readOnlineUrl?.includes('fliphtml5.com') ? readOnlineUrl : undefined),
+      downloadUrl: resolvedDownloadUrl,
+      readOnlineUrl: readOnlineUrl || cleanedFlipUrl || resolvedDownloadUrl || '#',
+      flipHtml5Url: cleanedFlipUrl,
       description: description || title,
       pagesCount: calculatedPagesCount,
-      fileFormat: fileFormat || 'PDF',
+      fileFormat: resolvedFormat,
       isFeatured: true,
+      isPaidBook: paid,
+      priceLKR: resolvedPrice,
+      allowDownload: resolvedAllowDownload,
       pages: Array.isArray(pages) && pages.length > 0 ? pages : undefined,
       fullRawText: fullRawText || undefined,
     };
 
     econBooksStore.unshift(newBook);
     saveStoresToDisk();
-    res.json({ success: true, book: newBook, message: 'Book treatise / textbook published live on Econ Academy!' });
+    res.json({
+      success: true,
+      book: newBook,
+      message: paid
+        ? `Paid monograph "${newBook.title}" (Rs. ${resolvedPrice.toLocaleString()} LKR) published live on Econ Academy!`
+        : 'Book treatise / textbook published live on Econ Academy!',
+    });
   });
 
   app.put('/api/econ-books/:id', (req, res) => {
     const bookId = req.params.id;
-    const { title, author, publishedYear, category, coverUrl, downloadUrl, readOnlineUrl, description, pagesCount, fileFormat, pages, fullRawText } = req.body;
+    const {
+      title,
+      author,
+      publishedYear,
+      category,
+      coverUrl,
+      downloadUrl,
+      readOnlineUrl,
+      flipHtml5Url,
+      description,
+      pagesCount,
+      fileFormat,
+      pages,
+      fullRawText,
+      isPaidBook,
+      priceLKR,
+      allowDownload,
+    } = req.body;
     const existingIdx = econBooksStore.findIndex((b) => b.id === bookId);
     if (existingIdx === -1) {
       res.status(404).json({ success: false, error: 'Book treatise not found.' });
       return;
     }
 
-    const calculatedPagesCount = Array.isArray(pages) && pages.length > 0 ? pages.length : (Number(pagesCount) || 191);
+    const existing = econBooksStore[existingIdx];
+    const calculatedPagesCount = Array.isArray(pages) && pages.length > 0 ? pages.length : (Number(pagesCount) || existing.pagesCount || 191);
+    const nextFlipUrl = flipHtml5Url !== undefined
+      ? extractFlipHtml5Url(flipHtml5Url)
+      : (readOnlineUrl?.includes('fliphtml5.com') ? extractFlipHtml5Url(readOnlineUrl) : existing.flipHtml5Url);
+    const nextPaid = isPaidBook !== undefined ? Boolean(isPaidBook) : Boolean(existing.isPaidBook);
+    const nextPrice = nextPaid ? (priceLKR !== undefined ? Number(priceLKR) : (existing.priceLKR || 3500)) : 0;
+    const nextAllowDownload = allowDownload !== undefined ? Boolean(allowDownload) : (nextPaid ? false : existing.allowDownload !== false);
 
     econBooksStore[existingIdx] = {
-      ...econBooksStore[existingIdx],
-      title: title || econBooksStore[existingIdx].title,
-      author: author || econBooksStore[existingIdx].author,
-      publishedYear: publishedYear || econBooksStore[existingIdx].publishedYear,
-      category: category || econBooksStore[existingIdx].category,
-      coverUrl: coverUrl !== undefined && coverUrl !== '' ? coverUrl : econBooksStore[existingIdx].coverUrl,
-      downloadUrl: downloadUrl || econBooksStore[existingIdx].downloadUrl,
-      readOnlineUrl: readOnlineUrl || downloadUrl || econBooksStore[existingIdx].readOnlineUrl,
-      description: description || econBooksStore[existingIdx].description,
+      ...existing,
+      title: title || existing.title,
+      author: author || existing.author,
+      publishedYear: publishedYear || existing.publishedYear,
+      category: category || existing.category,
+      coverUrl: coverUrl !== undefined && coverUrl !== '' ? coverUrl : existing.coverUrl,
+      downloadUrl: nextPaid && !nextAllowDownload ? '' : (downloadUrl !== undefined ? downloadUrl : existing.downloadUrl),
+      readOnlineUrl: nextFlipUrl || readOnlineUrl || downloadUrl || existing.readOnlineUrl,
+      flipHtml5Url: nextFlipUrl,
+      description: description || existing.description,
       pagesCount: calculatedPagesCount,
-      fileFormat: fileFormat || econBooksStore[existingIdx].fileFormat,
-      pages: Array.isArray(pages) && pages.length > 0 ? pages : econBooksStore[existingIdx].pages,
-      fullRawText: fullRawText !== undefined ? fullRawText : econBooksStore[existingIdx].fullRawText,
+      fileFormat: fileFormat || (nextFlipUrl ? '3D FlipHTML5' : existing.fileFormat),
+      isPaidBook: nextPaid,
+      priceLKR: nextPrice,
+      allowDownload: nextAllowDownload,
+      pages: Array.isArray(pages) && pages.length > 0 ? pages : existing.pages,
+      fullRawText: fullRawText !== undefined ? fullRawText : existing.fullRawText,
     };
     saveStoresToDisk();
     res.json({ success: true, book: econBooksStore[existingIdx], message: 'Book updated successfully!' });
@@ -4235,12 +4458,70 @@ Return strictly a JSON object with this exact structure:
     });
   });
 
+  // Server-Verified Reader Access Endpoint: returns FlipHTML5 embed URL ONLY after verified payment
+  app.get('/api/econ-books/:id/reader-access', (req, res) => {
+    const bookId = req.params.id;
+    const rawBook = econBooksStore.find((b) => b.id === bookId || String(b.id) === bookId);
+    if (!rawBook) {
+      res.status(404).json({ success: false, error: 'Book treatise not found.' });
+      return;
+    }
+
+    const book = resolveCanonicalBook(rawBook);
+    const resolvedFlip = book.flipHtml5Url || (book.readOnlineUrl?.includes('fliphtml5.com') ? book.readOnlineUrl : '');
+
+    if (!book.isPaidBook) {
+      res.json({ success: true, verified: true, flipHtml5Url: resolvedFlip, bookTitle: book.title });
+      return;
+    }
+
+    const cleanCode = req.query.accessCode ? String(req.query.accessCode).trim().toUpperCase() : '';
+    const cleanEmail = req.query.email ? String(req.query.email).trim().toLowerCase() : '';
+
+    if (!cleanCode && !cleanEmail) {
+      res.status(403).json({
+        success: false,
+        verified: false,
+        error: `Verified payment (Rs. ${(book.priceLKR || 3500).toLocaleString()} LKR) is required before viewing this 3D FlipHTML5 book.`,
+      });
+      return;
+    }
+
+    const found = bookPurchasesStore.find(
+      (p) =>
+        p.status === 'PAID_CONFIRMED' &&
+        (p.bookId === book.id || (book.id === 'book-ranul-001' && p.bookTitle.toUpperCase().includes('TRAGIC MIS-FORTUNE'))) &&
+        ((cleanCode && p.accessCode.toUpperCase() === cleanCode) ||
+          (cleanEmail && p.customerEmail.toLowerCase() === cleanEmail))
+    );
+
+    if (!found) {
+      res.status(403).json({
+        success: false,
+        verified: false,
+        error: 'No verified paid license found for this book. Please complete payment to unlock access.',
+      });
+      return;
+    }
+
+    res.json({
+      success: true,
+      verified: true,
+      flipHtml5Url: resolvedFlip,
+      bookTitle: book.title,
+      licensee: found.customerName,
+      accessCode: found.accessCode,
+    });
+  });
+
   // Book Purchase & Access Verification Endpoints
   app.post('/api/econ-books/purchase', (req, res) => {
     const { bookId, customerName, customerEmail, customerPhone, phone, buyerName, buyerEmail, paymentMethod, amount, amountLKR } = req.body;
-    const book = econBooksStore.find((b) => b.id === bookId || String(b.id) === String(bookId)) || econBooksStore[0];
+    const rawBook = econBooksStore.find((b) => b.id === bookId || String(b.id) === String(bookId)) || econBooksStore[0];
+    const book = rawBook ? resolveCanonicalBook(rawBook) : undefined;
     const accessCode = `BK-PERMIT-${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
-    const finalAmount = Number(amount || amountLKR) || (book?.priceLKR || 3500);
+    const canonicalPrice = book?.isPaidBook && book.priceLKR && book.priceLKR > 0 ? book.priceLKR : (Number(amount || amountLKR) || 3500);
+    const finalAmount = canonicalPrice;
     const clientName = customerName || buyerName || 'Valued Reader';
     const clientEmail = customerEmail || buyerEmail || 'reader@lankaecon.lk';
     const clientPhone = customerPhone || phone || '';
@@ -4259,7 +4540,7 @@ Return strictly a JSON object with this exact structure:
       clientAddress: 'Online Delivery Platform, Econ Academy',
       customerAddress: 'Online Delivery Platform, Econ Academy',
       serviceDescription: `Monograph Digital Edition: ${book ? book.title : "THE STORY BEHIND SRI LANKA'S TRAGIC MIS-FORTUNE"} (Lifetime Online Streaming Access License)`,
-      description: `Monograph Digital Edition: ${book ? book.title : "THE STORY BEHIND SRI LANKA'S TRAGIC MIS-FORTUNE"} (Rs. 3,500 LKR License)`,
+      description: `Monograph Digital Edition: ${book ? book.title : "THE STORY BEHIND SRI LANKA'S TRAGIC MIS-FORTUNE"} (Rs. ${finalAmount.toLocaleString()} LKR License)`,
       businessUnit: 'Econ Academy',
       netAmountLKR: Math.round(finalAmount / 1.205),
       ssclTaxLKR: Math.round(finalAmount * 0.025),
@@ -4272,6 +4553,8 @@ Return strictly a JSON object with this exact structure:
       paymentMethod: paymentMethod || 'Online Payment Gateway (PayHere)',
     };
     taxInvoicesStore.unshift(newTaxInvoice);
+
+    const resolvedFlipUrl = book?.flipHtml5Url || (book?.readOnlineUrl?.includes('fliphtml5.com') ? book.readOnlineUrl : undefined);
 
     const newPurchase = {
       id: `PURCHASE-${Date.now()}`,
@@ -4296,7 +4579,11 @@ Return strictly a JSON object with this exact structure:
       message: `🎉 Payment Confirmed! Digital access unlocked for "${newPurchase.bookTitle}".`,
       accessCode,
       invoiceNumber: invoiceNum,
-      purchase: newPurchase,
+      flipHtml5Url: resolvedFlipUrl,
+      purchase: {
+        ...newPurchase,
+        flipHtml5Url: resolvedFlipUrl,
+      },
     });
   });
 
@@ -4308,6 +4595,7 @@ Return strictly a JSON object with this exact structure:
 
     const found = bookPurchasesStore.find(
       (p) =>
+        p.status === 'PAID_CONFIRMED' &&
         (!bookId || p.bookId === bookId || (bookId === 'book-ranul-001' && p.bookTitle.toUpperCase().includes('TRAGIC MIS-FORTUNE'))) &&
         ((cleanCode && p.accessCode.toUpperCase() === cleanCode) ||
          (cleanEmail && p.customerEmail.toLowerCase() === cleanEmail) ||
@@ -4315,7 +4603,18 @@ Return strictly a JSON object with this exact structure:
     );
 
     if (found) {
-      res.json({ success: true, verified: true, purchase: found });
+      const rawMatched = econBooksStore.find((b) => b.id === found.bookId);
+      const matchedBook = rawMatched ? resolveCanonicalBook(rawMatched) : undefined;
+      const resolvedFlipUrl = matchedBook?.flipHtml5Url || (matchedBook?.readOnlineUrl?.includes('fliphtml5.com') ? matchedBook.readOnlineUrl : undefined);
+      res.json({
+        success: true,
+        verified: true,
+        flipHtml5Url: resolvedFlipUrl,
+        purchase: {
+          ...found,
+          flipHtml5Url: resolvedFlipUrl,
+        },
+      });
     } else {
       res.json({ success: false, verified: false, message: 'No active paid purchase found for this email or permit code.' });
     }
@@ -4666,36 +4965,6 @@ Return strictly a JSON object with this exact structure:
     res.json({ success: true, article: econArticlesStore[index], message: 'Scholar treatise updated successfully.' });
   });
 
-  app.delete('/api/econ-books/:id', (req, res) => {
-    const { id } = req.params;
-    econBooksStore = econBooksStore.filter((b) => String(b.id) !== String(id));
-    saveStoresToDisk();
-    res.json({ success: true, message: 'Book treatise removed.' });
-  });
-
-  app.put('/api/econ-books/:id', (req, res) => {
-    const { id } = req.params;
-    const index = econBooksStore.findIndex((b) => String(b.id) === String(id));
-    if (index === -1) {
-      res.status(404).json({ success: false, error: 'Book treatise not found.' });
-      return;
-    }
-    const { title, author, publishedYear, category, coverUrl, downloadUrl, readOnlineUrl, description, pagesCount } = req.body;
-    econBooksStore[index] = {
-      ...econBooksStore[index],
-      title: title || econBooksStore[index].title,
-      author: author || econBooksStore[index].author,
-      publishedYear: publishedYear || econBooksStore[index].publishedYear,
-      category: category || econBooksStore[index].category,
-      coverUrl: coverUrl || econBooksStore[index].coverUrl,
-      downloadUrl: downloadUrl || econBooksStore[index].downloadUrl,
-      readOnlineUrl: readOnlineUrl || downloadUrl || econBooksStore[index].readOnlineUrl,
-      description: description || econBooksStore[index].description,
-      pagesCount: pagesCount ? Number(pagesCount) : econBooksStore[index].pagesCount,
-    };
-    saveStoresToDisk();
-    res.json({ success: true, book: econBooksStore[index], message: 'Book updated successfully.' });
-  });
 
   app.delete('/api/econ-media/:id', (req, res) => {
     const { id } = req.params;
@@ -4911,6 +5180,160 @@ Return strictly a JSON object with this exact structure:
     } catch (err: any) {
       console.warn('[Image Upload Error]:', err?.message || err);
       res.status(500).json({ success: false, error: err?.message || 'Failed to process and store image file' });
+    }
+  });
+
+  // Stream-upload a video file (MP4, WebM, MOV, M4V, OGG up to 150 MB) directly from computer to disk
+  app.post('/api/media/upload-video', (req, res) => {
+    const MAX_VIDEO_BYTES = 150 * 1024 * 1024; // 150 MB
+    const ALLOWED_VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'm4v', 'ogg', 'ogv']);
+
+    try {
+      const contentType = String(req.headers['content-type'] || '').toLowerCase();
+      const rawFileName = String(req.query.fileName || req.headers['x-file-name'] || 'econ-video.mp4');
+      const rawTitle = String(req.query.title || '').trim();
+      const rawCategory = String(req.query.category || 'VIDEO').toUpperCase();
+
+      // Determine safe file extension from filename or Content-Type
+      const extFromName = path.extname(rawFileName).replace(/^\./, '').toLowerCase();
+      let extension = ALLOWED_VIDEO_EXTS.has(extFromName) ? extFromName : '';
+      if (!extension) {
+        if (contentType.includes('webm')) extension = 'webm';
+        else if (contentType.includes('quicktime') || contentType.includes('mov')) extension = 'mov';
+        else if (contentType.includes('ogg')) extension = 'ogg';
+        else if (contentType.includes('mp4') || contentType.includes('mpeg4') || contentType.includes('octet-stream')) extension = 'mp4';
+      }
+
+      if (!extension || !ALLOWED_VIDEO_EXTS.has(extension)) {
+        res.status(400).json({
+          success: false,
+          error: 'Unsupported video format. Please upload an MP4, WebM, MOV, M4V, or OGG video file.',
+        });
+        return;
+      }
+
+      const contentLength = Number(req.headers['content-length'] || 0);
+      if (contentLength > MAX_VIDEO_BYTES) {
+        res.status(413).json({
+          success: false,
+          error: 'Video file exceeds the 150 MB upload limit. For larger videos, upload to YouTube and paste the YouTube link.',
+        });
+        return;
+      }
+
+      if (!fs.existsSync(UPLOADS_DIR)) {
+        fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+      }
+
+      const baseName = path.basename(rawFileName, path.extname(rawFileName))
+        .replace(/[^a-zA-Z0-9_-]/g, '_')
+        .slice(0, 60) || 'econ_video';
+      const uniqueId = `vid-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+      const savedFileName = `${uniqueId}-${baseName}.${extension}`;
+      const filePath = path.join(UPLOADS_DIR, savedFileName);
+
+      const writeStream = fs.createWriteStream(filePath);
+      let receivedBytes = 0;
+      let aborted = false;
+
+      req.on('data', (chunk: Buffer) => {
+        receivedBytes += chunk.length;
+        if (receivedBytes > MAX_VIDEO_BYTES && !aborted) {
+          aborted = true;
+          writeStream.destroy();
+          try { if (fs.existsSync(filePath)) fs.unlinkSync(filePath); } catch {}
+          if (!res.headersSent) {
+            res.status(413).json({
+              success: false,
+              error: 'Video file exceeds the 150 MB upload limit. Please compress the video or link via YouTube.',
+            });
+          }
+        }
+      });
+
+      req.on('error', (err) => {
+        if (!aborted) {
+          aborted = true;
+          writeStream.destroy();
+          try { if (fs.existsSync(filePath)) fs.unlinkSync(filePath); } catch {}
+          if (!res.headersSent) {
+            res.status(500).json({ success: false, error: `Video stream interrupted: ${err.message}` });
+          }
+        }
+      });
+
+      writeStream.on('error', (err) => {
+        if (!aborted) {
+          aborted = true;
+          try { if (fs.existsSync(filePath)) fs.unlinkSync(filePath); } catch {}
+          if (!res.headersSent) {
+            res.status(500).json({ success: false, error: `Failed to write video file to disk: ${err.message}` });
+          }
+        }
+      });
+
+      writeStream.on('finish', () => {
+        if (aborted) return;
+        if (receivedBytes === 0) {
+          try { if (fs.existsSync(filePath)) fs.unlinkSync(filePath); } catch {}
+          if (!res.headersSent) {
+            res.status(400).json({ success: false, error: 'Uploaded video file was empty.' });
+          }
+          return;
+        }
+
+        // Mirror to dist/uploads if dist exists
+        try {
+          const distUploadsDir = path.join(process.cwd(), 'dist', 'uploads');
+          if (fs.existsSync(path.join(process.cwd(), 'dist'))) {
+            if (!fs.existsSync(distUploadsDir)) fs.mkdirSync(distUploadsDir, { recursive: true });
+            fs.copyFileSync(filePath, path.join(distUploadsDir, savedFileName));
+          }
+        } catch {}
+
+        const fileSize = receivedBytes > 1024 * 1024
+          ? `${(receivedBytes / (1024 * 1024)).toFixed(2)} MB`
+          : `${Math.round(receivedBytes / 1024)} KB`;
+
+        const formattedTitle = rawTitle || baseName.replace(/[-_]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+        const publicUrl = `/uploads/${savedFileName}`;
+
+        const newAsset: MediaAsset = {
+          id: `media-video-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+          title: formattedTitle,
+          url: publicUrl,
+          is_uploaded: true,
+          category: rawCategory,
+          alt_text: formattedTitle,
+          tags: ['VIDEO', 'UPLOADED', rawCategory],
+          file_size: fileSize,
+          uploaded_at: new Date().toISOString(),
+          source: 'Direct Video File Upload',
+        };
+
+        mediaStore.unshift(newAsset);
+        saveStoresToDisk();
+
+        if (!res.headersSent) {
+          res.json({
+            success: true,
+            url: publicUrl,
+            fileName: savedFileName,
+            fileSize,
+            sizeBytes: receivedBytes,
+            mimeType: contentType || `video/${extension}`,
+            media: newAsset,
+            message: `Video "${formattedTitle}" (${fileSize}) uploaded successfully!`,
+          });
+        }
+      });
+
+      req.pipe(writeStream);
+    } catch (err: any) {
+      console.warn('[Video Upload Error]:', err?.message || err);
+      if (!res.headersSent) {
+        res.status(500).json({ success: false, error: err?.message || 'Failed to upload video file.' });
+      }
     }
   });
 

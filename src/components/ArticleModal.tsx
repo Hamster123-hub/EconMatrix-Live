@@ -19,6 +19,8 @@ import {
 } from 'lucide-react';
 import { translateArticleData, getUIText, translateCategory } from '../utils/translations';
 import { renderArticleParagraph, renderArticleBody, ImageZoomModal } from '../utils/articleRenderer';
+import { VideoPlayerBox } from './VideoPlayerBox';
+import { hasArticleVideo } from '../utils/videoUtils';
 import {
   getWhatsAppShareUrl,
   openWhatsAppShare,
@@ -316,32 +318,44 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
             </div>
           </div>
 
-          {/* 4. Featured Cover Image */}
-          {article.featured_image_url && (
-            <figure className="space-y-2 w-full mx-auto group">
-              <div
-                onClick={() => setIsImageZoomOpen(true)}
-                className="w-full overflow-hidden rounded-sm border border-slate-200 bg-slate-50 cursor-pointer relative transition-all flex items-center justify-center"
-                title="Click to view full-resolution photo"
-              >
-                <img
-                  src={article.featured_image_url}
-                  alt={displayTitle}
-                  className="w-full h-auto max-h-[500px] md:max-h-[560px] object-contain mx-auto"
-                />
-                <div className="absolute inset-0 bg-black/0 group-hover:bg-black/15 transition-colors flex items-center justify-center pointer-events-none">
-                  <span className="opacity-0 group-hover:opacity-100 transition-opacity bg-slate-900/85 text-white text-xs px-3 py-1.5 rounded-sm shadow-md flex items-center gap-1.5 font-mono">
-                    <ZoomIn className="w-3.5 h-3.5 text-sky-400" />
-                    <span>Enlarge Full Size</span>
-                  </span>
+          {/* 4. Video Player or Featured Cover Image */}
+          {hasArticleVideo(article) ? (
+            <VideoPlayerBox
+              videoUrl={article.video_url}
+              videoEmbedUrl={article.video_embed_url}
+              videoSource={article.video_source}
+              posterUrl={article.featured_image_url}
+              title={displayTitle}
+              caption={article.video_caption}
+              duration={article.video_duration}
+            />
+          ) : (
+            article.featured_image_url && (
+              <figure className="space-y-2 w-full mx-auto group">
+                <div
+                  onClick={() => setIsImageZoomOpen(true)}
+                  className="w-full overflow-hidden rounded-sm border border-slate-200 bg-slate-50 cursor-pointer relative transition-all flex items-center justify-center"
+                  title="Click to view full-resolution photo"
+                >
+                  <img
+                    src={article.featured_image_url}
+                    alt={displayTitle}
+                    className="w-full h-auto max-h-[500px] md:max-h-[560px] object-contain mx-auto"
+                  />
+                  <div className="absolute inset-0 bg-black/0 group-hover:bg-black/15 transition-colors flex items-center justify-center pointer-events-none">
+                    <span className="opacity-0 group-hover:opacity-100 transition-opacity bg-slate-900/85 text-white text-xs px-3 py-1.5 rounded-sm shadow-md flex items-center gap-1.5 font-mono">
+                      <ZoomIn className="w-3.5 h-3.5 text-sky-400" />
+                      <span>Enlarge Full Size</span>
+                    </span>
+                  </div>
                 </div>
-              </div>
-              {article.image_caption && article.image_caption.trim() && !article.image_caption.toLowerCase().includes('lankaecon news desk report') && (
-                <figcaption className="text-xs font-mono text-center italic text-slate-500">
-                  {article.image_caption}
-                </figcaption>
-              )}
-            </figure>
+                {article.image_caption && article.image_caption.trim() && !article.image_caption.toLowerCase().includes('lankaecon news desk report') && (
+                  <figcaption className="text-xs font-mono text-center italic text-slate-500">
+                    {article.image_caption}
+                  </figcaption>
+                )}
+              </figure>
+            )
           )}
 
           {/* 5. Author Information Bar */}

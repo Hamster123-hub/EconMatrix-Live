@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { TrendingUp, BookOpen, Feather, Megaphone, Lock, Sparkles, Search, Globe, Home, Shield, Menu, MessageCircle, Instagram, Twitter, Facebook, Bookmark, ChevronLeft, ChevronRight, Palette, Check, ChevronDown, Newspaper, Bell, PhoneCall } from 'lucide-react';
+import { TrendingUp, BookOpen, Feather, Megaphone, Lock, Sparkles, Search, Globe, Home, Shield, Menu, MessageCircle, Instagram, Twitter, Facebook, Bookmark, ChevronLeft, ChevronRight, Palette, Check, ChevronDown, Newspaper, Bell, PhoneCall, PlayCircle } from 'lucide-react';
 import { WhatsAppModal } from './WhatsAppModal';
 import { getUIText } from '../utils/translations';
 
@@ -104,6 +104,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   const categories = [
     { id: 'all_stories', label: getUIText('tabAllStories', language) },
+    { id: 'videos', label: 'VIDEOS', icon: PlayCircle },
     { id: 'ECONOMY', label: getUIText('tabEconomy', language) },
     { id: 'MARKETS', label: getUIText('tabMarkets', language) },
     { id: 'FINANCE', label: getUIText('tabFinance', language) },

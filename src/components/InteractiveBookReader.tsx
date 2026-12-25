@@ -8,7 +8,7 @@ import {
   Sparkles, Printer, Search, List, Bookmark, X, Send, Bot, Check, Sliders, Download, AlertTriangle, ExternalLink,
   Lock, ShieldCheck, KeyRound, Monitor, Eye, ShoppingBag
 } from 'lucide-react';
-import { isBookPurchased, getBookPurchase } from '../utils/bookAccess';
+import { isBookPurchased, getBookPurchase, getUnlockedFlipUrl, recordBookPurchase } from '../utils/bookAccess';
 import { BookCheckoutModal } from './BookCheckoutModal';
 
 interface InteractiveBookReaderProps {
@@ -28,14 +28,17 @@ interface Chapter {
 }
 
 export const InteractiveBookReader: React.FC<InteractiveBookReaderProps> = ({ book, onClose, language = 'en' }) => {
-  const isTragicBook = book.id === 'book-ranul-001' || book.title.toLowerCase().includes('tragic mis-fortune') || book.title.toLowerCase().includes('story behind');
-  const displayAuthor = isTragicBook ? (book.author || 'Disnaka') : (book.author || '');
+  const isTragicBook = book.id === 'book-ranul-001' || book.title.toLowerCase().includes('tragic mis-fortune');
+  const isClassicalMacroBook = book.id === 'book-classical-macro-002' || book.title.toLowerCase().includes('undergraduate macroeconomics with a classical world view');
+  const isPaidMonograph = isTragicBook || isClassicalMacroBook || Boolean(book.isPaidBook);
+  const bookPrice = book.priceLKR || (isClassicalMacroBook ? 5000 : 3500);
+  const displayAuthor = isTragicBook || isClassicalMacroBook ? (book.author || 'Disnaka') : (book.author || '');
 
   const libraryData = CLASSICAL_BOOKS_DATA[book.id] || null;
 
   // Dynamically retrieve book pages
   const bookPages: BookPage[] = useMemo(() => {
-    if (isTragicBook) return [];
+    if (isTragicBook || isClassicalMacroBook) return [];
     if (book.pages && book.pages.length > 0) {
       return book.pages;
     }
@@ -52,34 +55,89 @@ export const InteractiveBookReader: React.FC<InteractiveBookReaderProps> = ({ bo
         content: `### ${book.title}\n**${displayAuthor ? `By ${displayAuthor} (${book.publishedYear})` : `Academic Edition (${book.publishedYear})`}**\n\n${book.description || ''}`,
       }
     ];
-  }, [book, isTragicBook, libraryData, displayAuthor]);
+  }, [book, isTragicBook, isClassicalMacroBook, libraryData, displayAuthor]);
 
-  // FlipHTML5 source URL for 3D reader
-  const flipUrl = book.flipHtml5Url || (book.readOnlineUrl?.includes('fliphtml5.com') ? book.readOnlineUrl : (isTragicBook ? 'https://online.fliphtml5.com/EconMatrix/asck/' : null));
+  // Purchase & DRM state
+  const [isUnlocked, setIsUnlocked] = useState<boolean>(() => !isPaidMonograph || isBookPurchased(book.id));
+  const [showCheckoutModal, setShowCheckoutModal] = useState<boolean>(false);
+  const [checkoutInitialTab, setCheckoutInitialTab] = useState<'checkout' | 'restore'>('checkout');
+  const [previewTocExpanded, setPreviewTocExpanded] = useState<boolean>(false);
+  const [flipUrl, setFlipUrl] = useState<string | null>(() => {
+    if (!isPaidMonograph) {
+      return book.flipHtml5Url || (book.readOnlineUrl?.includes('fliphtml5.com') ? book.readOnlineUrl : null);
+    }
+    if (isBookPurchased(book.id)) {
+      return book.flipHtml5Url || getUnlockedFlipUrl(book.id) || null;
+    }
+    return null;
+  });
+  const [loadingFlipUrl, setLoadingFlipUrl] = useState<boolean>(false);
+  const purchaseRecord = getBookPurchase(book.id);
+
+  const isFlipBookFormat = Boolean(
+    flipUrl ||
+    book.fileFormat?.toLowerCase().includes('fliphtml5') ||
+    isTragicBook ||
+    isClassicalMacroBook
+  );
 
   // Reader state
-  const [readerMode, setReaderMode] = useState<'flipbook' | 'text-reader' | 'pdf'>(flipUrl ? 'flipbook' : 'text-reader');
+  const [readerMode, setReaderMode] = useState<'flipbook' | 'text-reader' | 'pdf'>(isFlipBookFormat ? 'flipbook' : 'text-reader');
   const [currentPage, setCurrentPage] = useState<number>(1);
   const totalPages = Math.max(1, bookPages.length);
   const [viewLayout, setViewLayout] = useState<'two-page' | 'single-page'>('two-page');
 
-  // Purchase & DRM state
-  const [isUnlocked, setIsUnlocked] = useState<boolean>(() => !isTragicBook || isBookPurchased(book.id));
-  const [showCheckoutModal, setShowCheckoutModal] = useState<boolean>(false);
-  const [previewTocExpanded, setPreviewTocExpanded] = useState<boolean>(false);
-  const purchaseRecord = getBookPurchase(book.id);
+  useEffect(() => {
+    setFlipUrl(null);
+    const unlocked = !isPaidMonograph || isBookPurchased(book.id);
+    setIsUnlocked(unlocked);
+    if (!isPaidMonograph) {
+      setFlipUrl(book.flipHtml5Url || (book.readOnlineUrl?.includes('fliphtml5.com') ? book.readOnlineUrl : null));
+      return;
+    }
+    if (!unlocked) {
+      setFlipUrl(null);
+      return;
+    }
+    const cached = book.flipHtml5Url || getUnlockedFlipUrl(book.id) || null;
+    if (cached) {
+      setFlipUrl(cached);
+    }
+    const rec = getBookPurchase(book.id);
+    if (!rec) {
+      return;
+    }
+    let cancelled = false;
+    if (!cached) setLoadingFlipUrl(true);
+    const params = new URLSearchParams();
+    if (rec.accessCode) params.set('accessCode', rec.accessCode);
+    if (rec.customerEmail) params.set('email', rec.customerEmail);
+    fetch(`/api/econ-books/${encodeURIComponent(book.id)}/reader-access?${params.toString()}`)
+      .then((r) => r.json())
+      .then((data) => {
+        if (!cancelled && data.success && data.flipHtml5Url) {
+          setFlipUrl(data.flipHtml5Url);
+          if (data.flipHtml5Url !== rec.flipHtml5Url) {
+            recordBookPurchase({ ...rec, flipHtml5Url: data.flipHtml5Url });
+          }
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingFlipUrl(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [book.id, book.flipHtml5Url, book.readOnlineUrl, isPaidMonograph, isUnlocked]);
 
   useEffect(() => {
-    setIsUnlocked(!isTragicBook || isBookPurchased(book.id));
-  }, [book.id, isTragicBook]);
-
-  useEffect(() => {
-    setReaderMode(flipUrl ? 'flipbook' : 'text-reader');
+    setReaderMode(isFlipBookFormat ? 'flipbook' : 'text-reader');
     setCurrentPage(1);
-  }, [book.id, flipUrl]);
+  }, [book.id, isFlipBookFormat]);
 
   // PAYWALL LOCK SCREEN FOR PAID BOOK IF NOT PURCHASED
-  if (isTragicBook && !isUnlocked) {
+  if (isPaidMonograph && !isUnlocked) {
     return (
       <div className="fixed inset-0 z-50 bg-[#0B1320] text-slate-100 flex flex-col items-center justify-center p-4 sm:p-6 overflow-y-auto">
         <div className="max-w-2xl w-full bg-slate-900 border-2 border-amber-500/50 rounded-2xl p-6 sm:p-8 text-center space-y-6 shadow-2xl my-auto">
@@ -92,47 +150,58 @@ export const InteractiveBookReader: React.FC<InteractiveBookReaderProps> = ({ bo
             <div className="inline-flex items-center gap-2 bg-amber-500/10 border border-amber-500/30 text-amber-400 text-xs font-mono font-bold px-3 py-1 rounded-full uppercase">
               <span>Paid Research Monograph</span>
               <span>•</span>
-              <span>Rs. 3,500 LKR</span>
+              <span>Rs. {bookPrice.toLocaleString()} LKR</span>
             </div>
 
             <h2 className="font-serif font-black text-2xl sm:text-3xl text-white leading-tight">
               {book.title}
             </h2>
-            <p className="font-serif text-sm text-amber-200/90 italic font-medium">
-              "A Nation Held at Ransom by Its Own Central Bank"
-            </p>
+            {isTragicBook ? (
+              <p className="font-serif text-sm text-amber-200/90 italic font-medium">
+                "A Nation Held at Ransom by Its Own Central Bank"
+              </p>
+            ) : book.category ? (
+              <p className="font-serif text-sm text-amber-200/90 italic font-medium">
+                {book.category}
+              </p>
+            ) : null}
             <p className="text-xs font-mono text-slate-400">
-              By <strong className="text-white">{displayAuthor}</strong> • 191 Pages • 18 Chapters • 3D FlipHTML5
+              {displayAuthor ? <>By <strong className="text-white">{displayAuthor}</strong> • </> : null}
+              {book.pagesCount || 150} Pages{isTragicBook ? ' • 18 Chapters' : ''} • {book.fileFormat || '3D FlipHTML5'}
             </p>
           </div>
 
           <p className="text-xs sm:text-sm text-slate-300 leading-relaxed max-w-lg mx-auto">
-            Full digital reading access to this 191-page treatise is available for a one-time license fee of <strong className="text-amber-400 font-mono">Rs. 3,500</strong>. You will receive lifetime online access within our web platform.
+            Full digital reading access to this {book.pagesCount ? `${book.pagesCount}-page ` : ''}monograph is available for a one-time license fee of <strong className="text-amber-400 font-mono">Rs. {bookPrice.toLocaleString()}</strong>. You will receive lifetime online access within our web platform.
           </p>
 
-          {/* Table of Contents Free Preview Accordion */}
+          {/* Table of Contents / Overview Free Preview Accordion */}
           <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 text-left space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <FileText className="w-4 h-4 text-amber-400" />
                 <h4 className="font-mono font-bold text-xs text-white uppercase tracking-wider">
-                  Table of Contents & Structure (Free Preview)
+                  {isTragicBook ? 'Table of Contents & Structure (Free Preview)' : 'Book Overview & Scope (Free Preview)'}
                 </h4>
               </div>
-              <button
-                type="button"
-                onClick={() => setPreviewTocExpanded(!previewTocExpanded)}
-                className="text-amber-400 hover:text-amber-300 text-xs font-mono underline cursor-pointer"
-              >
-                {previewTocExpanded ? 'Collapse ▲' : 'View All 18 Chapters ▼'}
-              </button>
+              {isTragicBook && (
+                <button
+                  type="button"
+                  onClick={() => setPreviewTocExpanded(!previewTocExpanded)}
+                  className="text-amber-400 hover:text-amber-300 text-xs font-mono underline cursor-pointer"
+                >
+                  {previewTocExpanded ? 'Collapse ▲' : 'View All 18 Chapters ▼'}
+                </button>
+              )}
             </div>
 
             <p className="text-[11px] text-slate-400">
-              Anyone can explore the table of contents and research scope below prior to purchasing.
+              {isTragicBook
+                ? 'Anyone can explore the table of contents and research scope below prior to purchasing.'
+                : (book.description || 'Explore this monograph overview prior to unlocking full 3D FlipHTML5 access.')}
             </p>
 
-            {previewTocExpanded && (
+            {isTragicBook && previewTocExpanded && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto pr-1 pt-2 border-t border-slate-800/80 font-mono text-[11px]">
                 <div className="p-2 bg-slate-900/90 rounded border border-slate-800">
                   <span className="text-amber-400 font-bold block">Ch. 1–2: Surface of Circulation</span>
@@ -176,15 +245,21 @@ export const InteractiveBookReader: React.FC<InteractiveBookReaderProps> = ({ bo
           {/* Action Buttons */}
           <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
             <button
-              onClick={() => setShowCheckoutModal(true)}
+              onClick={() => {
+                setCheckoutInitialTab('checkout');
+                setShowCheckoutModal(true);
+              }}
               className="w-full sm:w-auto bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black text-xs sm:text-sm px-8 py-3.5 rounded-xl shadow-xl transition cursor-pointer flex items-center justify-center gap-2"
             >
               <Lock className="w-4 h-4" />
-              <span>Unlock Full Book (Rs. 3,500 LKR)</span>
+              <span>Unlock Full Book (Rs. {bookPrice.toLocaleString()} LKR)</span>
             </button>
 
             <button
-              onClick={() => setShowCheckoutModal(true)}
+              onClick={() => {
+                setCheckoutInitialTab('restore');
+                setShowCheckoutModal(true);
+              }}
               className="w-full sm:w-auto bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 font-bold text-xs px-5 py-3.5 rounded-xl transition cursor-pointer flex items-center justify-center gap-2"
             >
               <KeyRound className="w-4 h-4 text-sky-400" />
@@ -205,8 +280,12 @@ export const InteractiveBookReader: React.FC<InteractiveBookReaderProps> = ({ bo
           isOpen={showCheckoutModal}
           onClose={() => setShowCheckoutModal(false)}
           book={book}
-          onSuccess={() => {
+          initialTab={checkoutInitialTab}
+          onSuccess={(purchase) => {
             setIsUnlocked(true);
+            if (purchase?.flipHtml5Url) {
+              setFlipUrl(purchase.flipHtml5Url);
+            }
             setShowCheckoutModal(false);
           }}
           onViewTableOfContents={() => {
@@ -457,7 +536,7 @@ export const InteractiveBookReader: React.FC<InteractiveBookReaderProps> = ({ bo
 
         {/* Center: Reader Mode */}
         <div className="hidden md:flex items-center gap-2 bg-slate-900 border border-slate-800 p-1">
-          {isTragicBook ? (
+          {isPaidMonograph && flipUrl ? (
             <div className="flex items-center gap-2 px-3 py-1">
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
               <span className="text-xs font-mono font-bold text-amber-400 uppercase">
@@ -564,7 +643,7 @@ export const InteractiveBookReader: React.FC<InteractiveBookReaderProps> = ({ bo
             <span className="hidden lg:inline text-[11px]">AI Tutor</span>
           </button>
 
-          {(!isTragicBook && book.allowDownload !== false) && (
+          {(!isPaidMonograph && book.allowDownload !== false) && (
             <button
               onClick={() => window.print()}
               className="bg-slate-900 hover:bg-slate-800 text-emerald-400 border border-slate-800 p-2 text-xs font-mono transition flex items-center gap-1 cursor-pointer"
@@ -798,7 +877,11 @@ export const InteractiveBookReader: React.FC<InteractiveBookReaderProps> = ({ bo
 
         {/* VIEWPORT AREA */}
         <div className="flex-1 flex flex-col justify-between overflow-y-auto p-4 sm:p-8 items-center relative">
-          {readerMode === 'flipbook' && flipUrl ? (
+          {readerMode === 'flipbook' && loadingFlipUrl ? (
+            <div className="my-auto text-center space-y-3 p-10 bg-slate-900 border border-slate-800 rounded-xl">
+              <p className="text-sm font-mono text-amber-300">Verifying paid license &amp; loading 3D FlipHTML5 reader...</p>
+            </div>
+          ) : readerMode === 'flipbook' && flipUrl ? (
             /* 3D INTERACTIVE FLIPBOOK MODE (FLIPHTML5) */
             <div className="w-full max-w-6xl mx-auto my-auto space-y-6 flex flex-col items-center">
               {/* Title Section */}
@@ -856,7 +939,7 @@ export const InteractiveBookReader: React.FC<InteractiveBookReaderProps> = ({ bo
                 </div>
 
                 {/* DRM Protected Notice for Paid Book */}
-                {isTragicBook && (
+                {isPaidMonograph && (
                   <div className="bg-slate-950 border border-slate-800 px-3 py-1.5 rounded-lg flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400 select-none">
                     <div className="flex items-center gap-1.5 text-amber-400 font-semibold">
                       <ShieldCheck className="w-3.5 h-3.5" />
@@ -878,6 +961,7 @@ export const InteractiveBookReader: React.FC<InteractiveBookReaderProps> = ({ bo
                 >
                   <div style={{ position: 'relative', paddingTop: 'max(60%, 324px)', width: '100%', height: 0 }}>
                     <iframe
+                      key={flipUrl}
                       style={{ position: 'absolute', border: 'none', width: '100%', height: '100%', left: 0, top: 0 }}
                       src={flipUrl}
                       title={book.title}

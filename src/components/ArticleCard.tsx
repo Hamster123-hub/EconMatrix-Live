@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { Article } from '../types';
-import { Clock, Lock, Heart, Volume2, Sparkles, Check, ChevronRight, MessageCircle } from 'lucide-react';
+import { Clock, Lock, Heart, Volume2, Sparkles, Check, ChevronRight, MessageCircle, Play } from 'lucide-react';
 import { ThemeStyle } from './Header';
 import { translateArticleData, getUIText, translateCategory } from '../utils/translations';
 import { openWhatsAppShare, shareArticleToWhatsApp } from '../utils/shareUtils';
+import { isVideoStory } from '../utils/videoUtils';
 
 interface ArticleCardProps {
   article: Article;
@@ -151,6 +152,18 @@ export const ArticleCard: React.FC<ArticleCardProps> = ({
                 <Lock className="w-2 h-2" /> PRO
               </span>
             )}
+            {isVideoStory(article) && (
+              <div className="absolute inset-0 bg-black/25 flex items-center justify-center">
+                <div className="w-9 h-9 rounded-full bg-rose-600/95 flex items-center justify-center shadow-md border-2 border-white">
+                  <Play className="w-4 h-4 text-white fill-current ml-0.5" />
+                </div>
+                {article.video_duration && (
+                  <span className="absolute bottom-1 right-1 bg-black/85 text-white text-[8.5px] font-mono font-bold px-1 py-0.5 rounded-xs">
+                    {article.video_duration}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -241,6 +254,13 @@ export const ArticleCard: React.FC<ArticleCardProps> = ({
               {translateCategory(article.primary_category, language)}
             </button>
             
+            {isVideoStory(article) && (
+              <span className="bg-rose-700 text-white text-[9px] font-black px-2 py-0.5 tracking-widest uppercase flex items-center gap-1 rounded-xs">
+                <Play className="w-2.5 h-2.5 fill-current" />
+                <span>{article.video_source === 'youtube' ? 'YOUTUBE VIDEO' : 'VIDEO'}</span>
+              </span>
+            )}
+
             {article.is_subscription_only && (
               <span className="bg-[#DC2626] text-white text-[9px] font-bold px-2 py-0.5 tracking-widest uppercase flex items-center gap-1 rounded-xs">
                 <Lock className="w-2.5 h-2.5" /> {getUIText('proExclusive', language)}
@@ -353,7 +373,7 @@ export const ArticleCard: React.FC<ArticleCardProps> = ({
 
         {/* Featured Thumbnail */}
         {article.featured_image_url && (
-          <div className="w-full md:w-56 h-36 bg-slate-100 border border-slate-200/80 overflow-hidden shrink-0 rounded-md">
+          <div className="w-full md:w-56 h-36 bg-slate-100 border border-slate-200/80 overflow-hidden shrink-0 rounded-md relative">
             <img
               src={article.featured_image_url}
               alt={displayTitle}
@@ -361,6 +381,18 @@ export const ArticleCard: React.FC<ArticleCardProps> = ({
               decoding="async"
               className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
             />
+            {isVideoStory(article) && (
+              <div className="absolute inset-0 bg-black/25 group-hover:bg-black/40 transition flex items-center justify-center">
+                <div className="w-11 h-11 rounded-full bg-rose-600/95 group-hover:scale-110 transition flex items-center justify-center shadow-lg border-2 border-white">
+                  <Play className="w-5 h-5 text-white fill-current ml-0.5" />
+                </div>
+                {article.video_duration && (
+                  <span className="absolute bottom-1.5 right-1.5 bg-black/85 text-white text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-xs">
+                    {article.video_duration}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>

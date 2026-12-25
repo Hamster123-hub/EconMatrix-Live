@@ -18,10 +18,14 @@ import {
   ChevronUp,
   Printer,
   Copy,
-  ZoomIn
+  ZoomIn,
+  Play,
+  Youtube
 } from 'lucide-react';
 import { translateArticleData, getUIText, translateCategory } from '../utils/translations';
 import { renderArticleParagraph, renderArticleBody, ImageZoomModal } from '../utils/articleRenderer';
+import { VideoPlayerBox } from './VideoPlayerBox';
+import { hasArticleVideo } from '../utils/videoUtils';
 import {
   getArticleShareUrl,
   getWhatsAppShareUrl,
@@ -419,8 +423,19 @@ export const FullArticleView: React.FC<FullArticleViewProps> = ({
             </span>
           </div>
 
-          {/* Exclusive / Pro Badge if applicable */}
-          <div className="flex items-center gap-2">
+          {/* Exclusive / Pro & Video Badges */}
+          <div className="flex items-center gap-2 flex-wrap">
+            {hasArticleVideo(article) && (
+              <span className="bg-rose-600 text-white text-[10px] font-black uppercase px-2.5 py-0.5 tracking-widest flex items-center gap-1 rounded-xs">
+                {article.video_source === 'youtube' ? (
+                  <Youtube className="w-3 h-3" />
+                ) : (
+                  <Play className="w-3 h-3 fill-current" />
+                )}
+                <span>{article.video_source === 'youtube' ? 'YouTube Dispatch' : 'Video Broadcast'}</span>
+              </span>
+            )}
+
             {article.is_subscription_only && (
               <span className="bg-amber-500 text-slate-950 text-[10px] font-black uppercase px-2.5 py-0.5 tracking-widest flex items-center gap-1 border border-amber-600 rounded-xs">
                 <Lock className="w-3 h-3 text-slate-950" />
@@ -476,8 +491,20 @@ export const FullArticleView: React.FC<FullArticleViewProps> = ({
           </div>
         </div>
 
-        {/* 4. Featured Cover Image - Fully displayed without edge clipping on laptop/computer */}
-        {article.featured_image_url && (
+        {/* 4. Video Player (if YouTube or Uploaded Video attached) & Featured Cover Image */}
+        {hasArticleVideo(article) && (
+          <VideoPlayerBox
+            videoUrl={article.video_url}
+            videoEmbedUrl={article.video_embed_url}
+            videoSource={article.video_source}
+            posterUrl={article.featured_image_url}
+            title={displayTitle}
+            caption={article.video_caption}
+            duration={article.video_duration}
+          />
+        )}
+
+        {article.featured_image_url && !hasArticleVideo(article) && (
           <figure className="space-y-2 w-full mx-auto group">
             <div
               onClick={() => setIsFeaturedImageZoomOpen(true)}
