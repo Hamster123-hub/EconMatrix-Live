@@ -1113,6 +1113,7 @@ async function startServer() {
     }
   }
   app.use('/uploads', express.static(UPLOADS_DIR, { maxAge: '7d', etag: true }));
+  app.use(express.static(path.join(process.cwd(), 'public'), { maxAge: '7d', etag: true }));
   app.get('/uploads/:fileName', (req, res, next) => {
     const fileName = req.params.fileName;
     const filePath = path.join(UPLOADS_DIR, fileName);
@@ -8967,7 +8968,7 @@ FORMAT YOUR RESPONSE IN JSON STRICTLY:
         req.path.startsWith('/@') ||
         req.path.startsWith('/node_modules') ||
         req.path.startsWith('/src') ||
-        /\.(js|ts|tsx|jsx|css|json|png|jpg|jpeg|gif|svg|ico|woff|woff2|ttf|map)$/i.test(req.path)
+        /\.(js|ts|tsx|jsx|css|json|png|jpg|jpeg|gif|svg|ico|webmanifest|woff|woff2|ttf|map)$/i.test(req.path)
       ) {
         return next();
       }

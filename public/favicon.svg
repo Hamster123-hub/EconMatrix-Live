@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0E2645" />
+      <stop offset="100%" stop-color="#081629" />
+    </linearGradient>
+    <linearGradient id="matrixBlue" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="50%" stop-color="#0284C7" />
+      <stop offset="100%" stop-color="#0369A1" />
+    </linearGradient>
+  </defs>
+
+  <!-- Deep Econ Matrix Navy Background -->
+  <rect width="512" height="512" fill="url(#bgGrad)" />
+
+  <!-- Subtle Geometric Top Accent Line -->
+  <rect x="80" y="396" width="352" height="14" rx="7" fill="#0284C7" opacity="0.85" />
+
+  <!-- Bold White 'E' (ECON) -->
+  <path
+    d="M80 132 H218 V178 H128 V223 H204 V269 H128 V314 H218 V360 H80 Z"
+    fill="#FFFFFF"
+  />
+
+  <!-- Bold Econ Matrix Sky Blue 'M' (MATRIX) -->
+  <path
+    d="M242 132 H292 L337 240 L382 132 H432 V360 H386 V222 L352 304 H322 L288 222 V360 H242 Z"
+    fill="url(#matrixBlue)"
+  />
+</svg>
