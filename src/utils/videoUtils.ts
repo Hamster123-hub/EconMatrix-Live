@@ -17,7 +17,8 @@ const DIRECT_VIDEO_EXT_REGEX = /\.(mp4|webm|mov|m4v|ogg|ogv)(\?.*)?$/i;
 
 /**
  * Extracts a YouTube 11-character video ID from any standard YouTube URL,
- * youtu.be short link, Shorts, Live, Embed URL, or full <iframe> embed HTML snippet.
+ * mobile m.youtube.com link, music.youtube.com link, youtu.be short link,
+ * Shorts, Live, Embed URL, or full <iframe> embed HTML snippet.
  */
 export function extractYouTubeId(input?: string | null): string | null {
   if (!input || typeof input !== 'string') return null;
@@ -33,14 +34,56 @@ export function extractYouTubeId(input?: string | null): string | null {
     }
   }
 
-  // Direct 11-char YouTube ID pattern if surrounded by known YouTube URL formats
+  // Try structured URL parsing first for maximum accuracy with mobile query params (?si=, &feature=share, etc.)
+  try {
+    const normalizedCandidate = /^https?:\/\//i.test(candidate)
+      ? candidate
+      : candidate.startsWith('//')
+      ? `https:${candidate}`
+      : /^(?:www\.|m\.|music\.)?(?:youtube(?:-nocookie)?\.com|youtu\.be)\//i.test(candidate)
+      ? `https://${candidate}`
+      : '';
+
+    if (normalizedCandidate) {
+      const parsedUrl = new URL(normalizedCandidate);
+      const host = parsedUrl.hostname.toLowerCase().replace(/^www\./, '');
+
+      if (host === 'youtu.be') {
+        const seg = parsedUrl.pathname.split('/').filter(Boolean)[0];
+        if (seg && /^[a-zA-Z0-9_-]{11}$/.test(seg)) return seg;
+      }
+
+      if (
+        host === 'youtube.com' ||
+        host === 'm.youtube.com' ||
+        host === 'music.youtube.com' ||
+        host === 'youtube-nocookie.com'
+      ) {
+        const vParam = parsedUrl.searchParams.get('v');
+        if (vParam && /^[a-zA-Z0-9_-]{11}$/.test(vParam)) return vParam;
+
+        const pathParts = parsedUrl.pathname.split('/').filter(Boolean);
+        if (
+          pathParts.length >= 2 &&
+          ['embed', 'shorts', 'live', 'v', 'e'].includes(pathParts[0].toLowerCase()) &&
+          /^[a-zA-Z0-9_-]{11}$/.test(pathParts[1])
+        ) {
+          return pathParts[1];
+        }
+      }
+    }
+  } catch {
+    // Fall back to regex matching below
+  }
+
+  // Regex fallback for partial or non-standard YouTube URLs
   const patterns = [
-    /(?:youtube\.com\/watch\?[^#\s]*v=|youtube\.com\/watch\?v=)([a-zA-Z0-9_-]{11})/,
-    /youtu\.be\/([a-zA-Z0-9_-]{11})/,
-    /youtube(?:-nocookie)?\.com\/embed\/([a-zA-Z0-9_-]{11})/,
-    /youtube\.com\/shorts\/([a-zA-Z0-9_-]{11})/,
-    /youtube\.com\/live\/([a-zA-Z0-9_-]{11})/,
-    /youtube\.com\/v\/([a-zA-Z0-9_-]{11})/,
+    /(?:youtube\.com\/watch\?[^#\s]*[?&]v=|youtube\.com\/watch\?v=)([a-zA-Z0-9_-]{11})/i,
+    /youtu\.be\/([a-zA-Z0-9_-]{11})/i,
+    /youtube(?:-nocookie)?\.com\/embed\/([a-zA-Z0-9_-]{11})/i,
+    /youtube\.com\/shorts\/([a-zA-Z0-9_-]{11})/i,
+    /youtube\.com\/live\/([a-zA-Z0-9_-]{11})/i,
+    /youtube\.com\/v\/([a-zA-Z0-9_-]{11})/i,
   ];
 
   for (const regex of patterns) {
@@ -51,6 +94,66 @@ export function extractYouTubeId(input?: string | null): string | null {
   }
 
   return null;
+}
+
+export interface YouTubeEmbedOptions {
+  autoplay?: boolean;
+  mute?: boolean;
+  origin?: string;
+  widgetReferrer?: string;
+  nocookie?: boolean;
+}
+
+/**
+ * Builds a mobile-safe YouTube inline embed URL.
+ * Always includes playsinline=1, enablejsapi=1, fs=1, rel=0, iv_load_policy=3,
+ * and valid origin/referrer params so iOS Safari and Android Chrome play inline
+ * inside the website instead of launching the external YouTube app.
+ */
+export function buildYouTubeEmbedUrl(videoId: string, options: YouTubeEmbedOptions = {}): string {
+  const host = options.nocookie ? 'https://www.youtube-nocookie.com' : 'https://www.youtube.com';
+  const params = new URLSearchParams({
+    playsinline: '1',
+    rel: '0',
+    modestbranding: '1',
+    fs: '1',
+    iv_load_policy: '3',
+    enablejsapi: '1',
+    controls: '1',
+  });
+
+  if (options.autoplay) {
+    params.set('autoplay', '1');
+  }
+  if (options.mute) {
+    params.set('mute', '1');
+  }
+
+  const runtimeOrigin =
+    options.origin ||
+    (typeof window !== 'undefined' &&
+    window.location &&
+    /^https?:\/\//i.test(window.location.origin)
+      ? window.location.origin
+      : '');
+
+  if (runtimeOrigin) {
+    params.set('origin', runtimeOrigin);
+  }
+
+  const runtimeReferrer =
+    options.widgetReferrer ||
+    (typeof window !== 'undefined' &&
+    window.location &&
+    /^https?:\/\//i.test(window.location.href)
+      ? window.location.href
+      : '');
+
+  if (runtimeReferrer) {
+    params.set('widget_referrer', runtimeReferrer);
+  }
+
+  return `${host}/embed/${videoId}?${params.toString()}`;
 }
 
 export function getYouTubeThumbnailUrl(videoId: string, quality: 'hq' | 'maxres' = 'hq'): string {
@@ -88,7 +191,7 @@ export function parseVideoInput(rawInput?: string | null): ParsedVideoInfo {
       source: 'youtube',
       videoId: ytId,
       watchUrl: `https://www.youtube.com/watch?v=${ytId}`,
-      embedUrl: `https://www.youtube.com/embed/${ytId}?rel=0&modestbranding=1`,
+      embedUrl: buildYouTubeEmbedUrl(ytId),
       directUrl: '',
       thumbnailUrl: getYouTubeThumbnailUrl(ytId, 'hq'),
       fallbackThumbnailUrl: `https://img.youtube.com/vi/${ytId}/mqdefault.jpg`,
@@ -204,7 +307,7 @@ export function getArticleVideoMeta(article?: Partial<Article> | null) {
     isUploadedFile,
     source: (article.video_source || parsed.source) as VideoSourceType | null,
     videoId: parsed.videoId,
-    embedUrl: article.video_embed_url || parsed.embedUrl || raw,
+    embedUrl: parsed.embedUrl || article.video_embed_url || raw,
     directUrl: isUploadedFile ? (parsed.directUrl || article.video_url || '') : parsed.directUrl,
     watchUrl: parsed.watchUrl || article.video_url || '',
     thumbnailUrl: article.featured_image_url || parsed.thumbnailUrl || '',

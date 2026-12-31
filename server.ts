@@ -4177,9 +4177,8 @@ Return strictly a JSON object with this exact structure:
     }
 
     const cleanUrl = videoUrl || embedUrl || 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
-    const cleanEmbed = embedUrl || (cleanUrl.includes('youtube.com/watch?v=') 
-      ? cleanUrl.replace('watch?v=', 'embed/') 
-      : cleanUrl);
+    const parsedMedia = parseVideoInput(embedUrl || cleanUrl);
+    const cleanEmbed = parsedMedia.isValid && parsedMedia.embedUrl ? parsedMedia.embedUrl : (embedUrl || cleanUrl);
 
     const newMedia: EconMediaContent = {
       id: `media-${Date.now()}`,
@@ -5020,7 +5019,8 @@ Return strictly a JSON object with this exact structure:
     }
     const { title, speaker, type, category, duration, videoUrl, url, embedUrl, thumbnailUrl, description } = req.body;
     const cleanUrl = videoUrl || url || econMediaStore[index].url;
-    const cleanEmbed = embedUrl || (cleanUrl.includes('youtube.com/watch?v=') ? cleanUrl.replace('watch?v=', 'embed/') : cleanUrl);
+    const parsedMedia = parseVideoInput(embedUrl || cleanUrl);
+    const cleanEmbed = parsedMedia.isValid && parsedMedia.embedUrl ? parsedMedia.embedUrl : (embedUrl || cleanUrl);
 
     econMediaStore[index] = {
       ...econMediaStore[index],

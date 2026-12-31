@@ -28,12 +28,8 @@ interface StaffPortalSectionProps {
 
 const getYouTubeEmbedUrl = (url: string): string => {
   if (!url) return '';
-  if (url.includes('youtube.com/embed/')) return url;
-  const match = url.match(/(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|watch\?.+&v=))([\w-]{11})/);
-  if (match && match[1]) {
-    return `https://www.youtube.com/embed/${match[1]}`;
-  }
-  return url;
+  const parsed = parseVideoInput(url);
+  return parsed.embedUrl || url;
 };
 
 export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
@@ -3582,8 +3578,9 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
                               <iframe
                                 src={getYouTubeEmbedUrl(sub.sampleVideoUrl)}
                                 title={`Vetting Video for ${sub.title}`}
-                                className="w-full h-full"
-                                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                                className="w-full h-full border-0"
+                                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+                                referrerPolicy="strict-origin-when-cross-origin"
                                 allowFullScreen
                               />
                             </div>

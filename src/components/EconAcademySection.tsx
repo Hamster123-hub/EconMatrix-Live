@@ -14,6 +14,8 @@ import { exportBookToWordDocument } from '../utils/wordExporter';
 import { INITIAL_ECON_COURSES } from '../data/econAcademyData';
 import { getUIText } from '../utils/translations';
 import { safeSetStorage, safeGetStorage } from '../utils/safeStorage';
+import { VideoPlayerBox } from './VideoPlayerBox';
+import { parseVideoInput } from '../utils/videoUtils';
 
 interface EconAcademySectionProps {
   language?: 'en' | 'si' | 'ta';
@@ -403,7 +405,7 @@ export const EconAcademySection: React.FC<EconAcademySectionProps> = ({ language
                   <p><strong>Duration:</strong> ${activeMedia.duration}</p>
                   <hr/>
                   <div style="aspect-ratio: 16/9; background:#000; margin:1rem 0;">
-                    <iframe src="${activeMedia.embedUrl}" style="width:100%; height:100%; border:0;" allowfullscreen></iframe>
+                    <iframe src="${parseVideoInput(activeMedia.embedUrl || activeMedia.url).embedUrl || activeMedia.embedUrl}" style="width:100%; height:100%; border:0;" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
                   </div>
                   <p>${activeMedia.description || ''}</p>
                 `)}
@@ -444,15 +446,15 @@ export const EconAcademySection: React.FC<EconAcademySectionProps> = ({ language
                 <strong>Featured Speaker / Policy Scholar:</strong> {activeMedia.speaker}
               </p>
 
-              {/* Responsive Video/Audio Theater Screen */}
-              <div className="aspect-video w-full rounded-xs overflow-hidden bg-black border-2 border-slate-800 shadow-2xl relative">
-                <iframe
-                  src={activeMedia.embedUrl}
-                  title={activeMedia.title}
-                  className="w-full h-full border-0"
-                  allowFullScreen
-                />
-              </div>
+              {/* Responsive Video/Audio Theater Screen (Mobile-Inline Ready) */}
+              <VideoPlayerBox
+                videoUrl={activeMedia.url}
+                videoEmbedUrl={activeMedia.embedUrl}
+                posterUrl={activeMedia.thumbnailUrl}
+                title={activeMedia.title}
+                duration={activeMedia.duration}
+                compact
+              />
 
               {activeMedia.description && (
                 <div className="bg-slate-900/90 border border-slate-800 p-5 rounded-xs space-y-2 text-slate-200 text-sm font-sans leading-relaxed">
@@ -573,14 +575,14 @@ export const EconAcademySection: React.FC<EconAcademySectionProps> = ({ language
                           <span className="text-slate-400 font-mono text-[11px] bg-slate-950 px-2 py-0.5 rounded border border-slate-800">{lesson.duration}</span>
                         </div>
                         {lesson.videoUrl && (
-                          <div className="aspect-video bg-black rounded-xs overflow-hidden border border-slate-800 my-2">
-                            <iframe
-                              src={lesson.videoUrl.includes('youtube.com/watch') ? lesson.videoUrl.replace('watch?v=', 'embed/') : lesson.videoUrl}
-                              title={lesson.title}
-                              className="w-full h-full border-0"
-                              allowFullScreen
-                            />
-                          </div>
+                          <VideoPlayerBox
+                            videoUrl={lesson.videoUrl}
+                            videoEmbedUrl={lesson.embedUrl}
+                            title={lesson.title}
+                            duration={lesson.duration}
+                            compact
+                            className="my-2"
+                          />
                         )}
                         <FormattedText content={lesson.description} googleDocUrl={lesson.googleDocUrl} />
                       </div>

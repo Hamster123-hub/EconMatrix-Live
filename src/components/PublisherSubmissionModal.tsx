@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { PublisherCategory, PackageTier, PublisherSubmission } from '../types';
 import { processPasteData } from '../utils/wordPasteHandler';
+import { parseVideoInput } from '../utils/videoUtils';
 import { X, Award, CheckCircle2, Shield, Upload, FileText, Video, AlertCircle, ArrowRight, Lock, Send, Mail, CreditCard } from 'lucide-react';
 
 interface PublisherSubmissionModalProps {
@@ -12,12 +13,8 @@ interface PublisherSubmissionModalProps {
 
 const getYouTubeEmbedUrl = (url: string): string => {
   if (!url) return '';
-  if (url.includes('youtube.com/embed/')) return url;
-  const match = url.match(/(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|watch\?.+&v=))([\w-]{11})/);
-  if (match && match[1]) {
-    return `https://www.youtube.com/embed/${match[1]}`;
-  }
-  return url;
+  const parsed = parseVideoInput(url);
+  return parsed.embedUrl || url;
 };
 
 export const PublisherSubmissionModal: React.FC<PublisherSubmissionModalProps> = ({
@@ -728,8 +725,9 @@ export const PublisherSubmissionModal: React.FC<PublisherSubmissionModalProps> =
                                 <iframe
                                   src={getYouTubeEmbedUrl(sampleVideoUrl)}
                                   title="YouTube Video Vetting Preview"
-                                  className="w-full h-full"
-                                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                                  className="w-full h-full border-0"
+                                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+                                  referrerPolicy="strict-origin-when-cross-origin"
                                   allowFullScreen
                                 />
                               </div>

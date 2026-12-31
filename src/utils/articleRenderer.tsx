@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { ExternalLink, FileText, Camera, ZoomIn, X, Columns, Download } from 'lucide-react';
+import { VideoPlayerBox } from '../components/VideoPlayerBox';
+import { extractYouTubeId } from './videoUtils';
 
 export interface InlineImageData {
   url: string;
@@ -457,6 +459,7 @@ export const StorySideBySideImagesBlock: React.FC<{
 export type StoryBlock =
   | { type: 'side-by-side-images'; data: SideBySideImagesData }
   | { type: 'single-image'; data: InlineImageData }
+  | { type: 'youtube-video'; rawUrl: string }
   | { type: 'heading'; text: string; level: number }
   | { type: 'quote'; text: string }
   | { type: 'paragraph'; text: string };
@@ -613,6 +616,19 @@ export function parseArticleBodyBlocks(body: string): StoryBlock[] {
       continue;
     }
 
+    // 9.5. Standalone YouTube URL or pasted YouTube <iframe> block -> render inline player (never forces mobile redirect to YouTube)
+    const strippedForVideo = raw.replace(/^<p\b[^>]*>|<\/p>$/gi, '').trim();
+    const isStandaloneYouTubeUrl =
+      /^(?:https?:\/\/)?(?:www\.|m\.|music\.)?(?:youtube(?:-nocookie)?\.com\/[^\s<]+|youtu\.be\/[^\s<]+)$/i.test(strippedForVideo) ||
+      (/^<iframe\b[\s\S]*youtube[\s\S]*<\/iframe>$/i.test(strippedForVideo));
+    if (isStandaloneYouTubeUrl && extractYouTubeId(strippedForVideo)) {
+      blocks.push({
+        type: 'youtube-video',
+        rawUrl: strippedForVideo,
+      });
+      continue;
+    }
+
     // 10. Default: Regular Text Paragraph
     blocks.push({
       type: 'paragraph',
@@ -652,6 +668,17 @@ export const renderArticleBody = (body: string, isDarkBg = false): React.ReactNo
               key={`single-image-${idx}`}
               image={block.data}
               isDarkBg={isDarkBg}
+            />
+          );
+        }
+
+        if (block.type === 'youtube-video') {
+          return (
+            <VideoPlayerBox
+              key={`yt-inline-${idx}`}
+              videoUrl={block.rawUrl}
+              videoSource="youtube"
+              className="my-6"
             />
           );
         }
