@@ -26,7 +26,7 @@ export const VideoPlayerBox: React.FC<VideoPlayerBoxProps> = ({
   className = '',
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const [useNoCookie, setUseNoCookie] = useState(false);
+  const [useNoCookie, setUseNoCookie] = useState(true);
   const [reloadNonce, setReloadNonce] = useState(0);
 
   const rawPrimary = (videoUrl || '').trim();
@@ -56,9 +56,9 @@ export const VideoPlayerBox: React.FC<VideoPlayerBoxProps> = ({
   const watchHref = parsed.watchUrl || rawPrimary || '';
   const effectivePoster = posterUrl || parsed.thumbnailUrl || undefined;
 
-  // Reset player mode when switching videos
+  // Reset player mode when switching videos (always start on mobile-verified nocookie inline player)
   useEffect(() => {
-    setUseNoCookie(false);
+    setUseNoCookie(true);
     setReloadNonce(0);
   }, [rawPrimary, rawSecondary]);
 
@@ -158,7 +158,7 @@ export const VideoPlayerBox: React.FC<VideoPlayerBoxProps> = ({
               title="Switch between standard and privacy-enhanced inline player if video is slow to load"
             >
               <RefreshCw className="w-3 h-3 text-sky-400" />
-              <span>{useNoCookie ? 'Standard Player' : 'Switch Player'}</span>
+              <span>{useNoCookie ? 'Alternate Player' : 'Default Player'}</span>
             </button>
 
             {watchHref && (

@@ -109,7 +109,8 @@ export interface YouTubeEmbedOptions {
  * the video inline without collapsing or hitting origin handshake errors.
  */
 export function buildYouTubeEmbedUrl(videoId: string, options: YouTubeEmbedOptions = {}): string {
-  const host = options.nocookie ? 'https://www.youtube-nocookie.com' : 'https://www.youtube.com';
+  const useNoCookie = options.nocookie !== false;
+  const host = useNoCookie ? 'https://www.youtube-nocookie.com' : 'https://www.youtube.com';
   const params = new URLSearchParams({
     playsinline: '1',
     rel: '0',
