@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ExternalLink, Pause, Play, Video, Youtube } from 'lucide-react';
+import { ExternalLink, Play, RefreshCw, Video, Youtube } from 'lucide-react';
 import { buildYouTubeEmbedUrl, parseVideoInput } from '../utils/videoUtils';
 
 interface VideoPlayerBoxProps {
@@ -25,9 +25,9 @@ export const VideoPlayerBox: React.FC<VideoPlayerBoxProps> = ({
   compact = false,
   className = '',
 }) => {
-  const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const [isPlayingYT, setIsPlayingYT] = useState(false);
+  const [useNoCookie, setUseNoCookie] = useState(false);
+  const [reloadNonce, setReloadNonce] = useState(0);
 
   const rawPrimary = (videoUrl || '').trim();
   const rawSecondary = (videoEmbedUrl || '').trim();
@@ -40,21 +40,29 @@ export const VideoPlayerBox: React.FC<VideoPlayerBoxProps> = ({
     parsed.source === 'upload' ||
     Boolean(parsed.directUrl);
 
-  const isYouTube = !isUploadedOrDirect && (videoSource === 'youtube' || parsed.source === 'youtube' || Boolean(parsed.videoId));
+  const isYouTube =
+    !isUploadedOrDirect &&
+    (videoSource === 'youtube' || parsed.source === 'youtube' || Boolean(parsed.videoId));
 
-  // Always construct a fresh mobile-inline YouTube embed URL with playsinline=1 + origin
+  // Build clean canonical mobile-inline YouTube embed URL (playsinline=1&rel=0&fs=1&controls=1)
   const embedSrc = useMemo(() => {
     if (isYouTube && parsed.videoId) {
-      return buildYouTubeEmbedUrl(parsed.videoId);
+      return buildYouTubeEmbedUrl(parsed.videoId, { nocookie: useNoCookie });
     }
     return parsed.embedUrl || rawSecondary || '';
-  }, [isYouTube, parsed.videoId, parsed.embedUrl, rawSecondary]);
+  }, [isYouTube, parsed.videoId, parsed.embedUrl, rawSecondary, useNoCookie]);
 
   const directSrc = parsed.directUrl || rawPrimary || '';
   const watchHref = parsed.watchUrl || rawPrimary || '';
   const effectivePoster = posterUrl || parsed.thumbnailUrl || undefined;
 
-  // Ensure legacy iOS Safari & mobile in-app WebView attributes on <video>
+  // Reset player mode when switching videos
+  useEffect(() => {
+    setUseNoCookie(false);
+    setReloadNonce(0);
+  }, [rawPrimary, rawSecondary]);
+
+  // Ensure legacy iOS Safari & mobile in-app WebView inline attributes on <video>
   useEffect(() => {
     const el = videoRef.current;
     if (!el) return;
@@ -62,65 +70,6 @@ export const VideoPlayerBox: React.FC<VideoPlayerBoxProps> = ({
     el.setAttribute('webkit-playsinline', 'true');
     el.setAttribute('x5-playsinline', 'true');
   }, [directSrc]);
-
-  // Listen for YouTube IFrame API state updates to keep Play/Pause button synced
-  useEffect(() => {
-    if (!isYouTube) return;
-    setIsPlayingYT(false);
-
-    const handleMessage = (event: MessageEvent) => {
-      if (!event.origin || !event.origin.includes('youtube')) return;
-      if (iframeRef.current && event.source !== iframeRef.current.contentWindow) return;
-
-      try {
-        const data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
-        if (!data) return;
-        const playerState =
-          data.event === 'onStateChange'
-            ? data.info
-            : data.event === 'infoDelivery' && data.info && typeof data.info.playerState === 'number'
-            ? data.info.playerState
-            : null;
-
-        if (playerState === 1 || playerState === 3) {
-          setIsPlayingYT(true);
-        } else if (playerState === 0 || playerState === 2 || playerState === -1) {
-          setIsPlayingYT(false);
-        }
-      } catch {
-        // Ignore non-JSON messages
-      }
-    };
-
-    window.addEventListener('message', handleMessage);
-    return () => window.removeEventListener('message', handleMessage);
-  }, [isYouTube, embedSrc]);
-
-  const registerYouTubeListeners = () => {
-    const win = iframeRef.current?.contentWindow;
-    if (!win) return;
-    try {
-      win.postMessage(JSON.stringify({ event: 'listening' }), '*');
-      win.postMessage(
-        JSON.stringify({ event: 'command', func: 'addEventListener', args: ['onStateChange'] }),
-        '*'
-      );
-    } catch {
-      // Ignore cross-origin timing errors
-    }
-  };
-
-  const handleToggleInlinePlay = () => {
-    const win = iframeRef.current?.contentWindow;
-    if (!win) return;
-    const command = isPlayingYT ? 'pauseVideo' : 'playVideo';
-    try {
-      win.postMessage(JSON.stringify({ event: 'command', func: command, args: [] }), '*');
-      setIsPlayingYT((prev) => !prev);
-    } catch {
-      // Ignore if iframe not ready
-    }
-  };
 
   if ((!rawPrimary && !rawSecondary) || (!embedSrc && !directSrc)) {
     return null;
@@ -151,13 +100,13 @@ export const VideoPlayerBox: React.FC<VideoPlayerBoxProps> = ({
             )}
           </div>
 
-          <span className="text-[9.5px] text-slate-400 hidden sm:inline">
-            Inline Player Ready
+          <span className="text-[9.5px] text-slate-400">
+            Tap video to play
           </span>
         </div>
 
-        {/* Responsive 16:9 Inline Video Frame */}
-        <div className="relative w-full aspect-video bg-black overflow-hidden">
+        {/* Bulletproof 16:9 Inline Video Frame (pb-[56.25%] h-0 + absolute inset-0 prevents iOS Safari height:0 black-box collapse) */}
+        <div className="relative w-full h-0 pb-[56.25%] bg-black overflow-hidden">
           {isUploadedOrDirect && directSrc ? (
             <video
               ref={videoRef}
@@ -167,51 +116,50 @@ export const VideoPlayerBox: React.FC<VideoPlayerBoxProps> = ({
               controls
               playsInline
               preload="metadata"
-              className="w-full h-full object-contain bg-black"
+              className="absolute inset-0 w-full h-full object-contain bg-black"
             >
               Your browser does not support HTML5 video playback.
             </video>
           ) : (
-            <iframe
-              ref={iframeRef}
-              key={embedSrc}
-              src={embedSrc}
-              title={title}
-              onLoad={isYouTube ? registerYouTubeListeners : undefined}
-              className="w-full h-full border-0 block"
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
-              referrerPolicy="strict-origin-when-cross-origin"
-              allowFullScreen
-            />
+            <>
+              {effectivePoster && (
+                <img
+                  src={effectivePoster}
+                  alt=""
+                  aria-hidden="true"
+                  className="absolute inset-0 z-0 w-full h-full object-cover opacity-40 pointer-events-none"
+                />
+              )}
+              <iframe
+                key={`${embedSrc}-${reloadNonce}`}
+                src={embedSrc}
+                title={title}
+                width="100%"
+                height="100%"
+                className="absolute inset-0 z-10 w-full h-full border-0 block"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+                referrerPolicy="strict-origin-when-cross-origin"
+                allowFullScreen
+              />
+            </>
           )}
         </div>
 
-        {/* Bottom Mobile-Friendly Playback & YouTube Action Bar */}
+        {/* Bottom Mobile-Friendly Bar: Switch Inline Player + Watch on YouTube */}
         {isYouTube && (
           <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-[#0B1E36] border-t border-slate-800 text-[11px] font-sans">
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleToggleInlinePlay}
-                className="inline-flex items-center gap-1.5 bg-rose-600 hover:bg-rose-500 active:bg-rose-700 text-white font-bold px-2.5 py-1 rounded-xs transition cursor-pointer text-[10.5px] uppercase tracking-wider"
-                title={isPlayingYT ? 'Pause video inside page' : 'Play video inside page'}
-              >
-                {isPlayingYT ? (
-                  <>
-                    <Pause className="w-3 h-3 fill-current" />
-                    <span>Pause</span>
-                  </>
-                ) : (
-                  <>
-                    <Play className="w-3 h-3 fill-current" />
-                    <span>Play Here</span>
-                  </>
-                )}
-              </button>
-              <span className="text-[10px] text-slate-300 font-mono">
-                Plays inside website
-              </span>
-            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setUseNoCookie((prev) => !prev);
+                setReloadNonce((n) => n + 1);
+              }}
+              className="inline-flex items-center gap-1.5 text-slate-300 hover:text-white bg-slate-800/80 hover:bg-slate-700 border border-slate-700 font-semibold px-2.5 py-1 rounded-xs transition cursor-pointer text-[10.5px]"
+              title="Switch between standard and privacy-enhanced inline player if video is slow to load"
+            >
+              <RefreshCw className="w-3 h-3 text-sky-400" />
+              <span>{useNoCookie ? 'Standard Player' : 'Switch Player'}</span>
+            </button>
 
             {watchHref && (
               <a

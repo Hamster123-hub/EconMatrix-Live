@@ -721,11 +721,13 @@ export const PublisherSubmissionModal: React.FC<PublisherSubmissionModalProps> =
                           {sampleVideoUrl && (sampleVideoUrl.includes('youtube') || sampleVideoUrl.includes('youtu.be')) && (
                             <div className="bg-slate-950 p-2 border border-slate-800 space-y-1">
                               <span className="text-[10px] text-amber-400 font-bold uppercase">Video Player Preview Test:</span>
-                              <div className="aspect-video w-full max-w-sm rounded overflow-hidden border border-slate-700">
+                              <div className="relative w-full max-w-sm h-0 pb-[56.25%] rounded overflow-hidden border border-slate-700 bg-black">
                                 <iframe
                                   src={getYouTubeEmbedUrl(sampleVideoUrl)}
                                   title="YouTube Video Vetting Preview"
-                                  className="w-full h-full border-0"
+                                  width="100%"
+                                  height="100%"
+                                  className="absolute inset-0 w-full h-full border-0"
                                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
                                   referrerPolicy="strict-origin-when-cross-origin"
                                   allowFullScreen

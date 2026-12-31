@@ -3574,11 +3574,13 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
 
                           {/* YouTube In-Portal Embed Player for Staff Vetting */}
                           {sub.sampleVideoUrl.includes('youtube') || sub.sampleVideoUrl.includes('youtu.be') ? (
-                            <div className="aspect-video w-full rounded overflow-hidden border-2 border-slate-800 bg-black">
+                            <div className="relative w-full h-0 pb-[56.25%] rounded overflow-hidden border-2 border-slate-800 bg-black">
                               <iframe
                                 src={getYouTubeEmbedUrl(sub.sampleVideoUrl)}
                                 title={`Vetting Video for ${sub.title}`}
-                                className="w-full h-full border-0"
+                                width="100%"
+                                height="100%"
+                                className="absolute inset-0 w-full h-full border-0"
                                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
                                 referrerPolicy="strict-origin-when-cross-origin"
                                 allowFullScreen

@@ -99,26 +99,21 @@ export function extractYouTubeId(input?: string | null): string | null {
 export interface YouTubeEmbedOptions {
   autoplay?: boolean;
   mute?: boolean;
-  origin?: string;
-  widgetReferrer?: string;
   nocookie?: boolean;
 }
 
 /**
- * Builds a mobile-safe YouTube inline embed URL.
- * Always includes playsinline=1, enablejsapi=1, fs=1, rel=0, iv_load_policy=3,
- * and valid origin/referrer params so iOS Safari and Android Chrome play inline
- * inside the website instead of launching the external YouTube app.
+ * Builds a clean, canonical mobile-safe YouTube inline embed URL.
+ * Always includes playsinline=1, rel=0, fs=1, and controls=1 so iOS Safari,
+ * Android Chrome, in-app browsers, and nested mobile previews render and play
+ * the video inline without collapsing or hitting origin handshake errors.
  */
 export function buildYouTubeEmbedUrl(videoId: string, options: YouTubeEmbedOptions = {}): string {
   const host = options.nocookie ? 'https://www.youtube-nocookie.com' : 'https://www.youtube.com';
   const params = new URLSearchParams({
     playsinline: '1',
     rel: '0',
-    modestbranding: '1',
     fs: '1',
-    iv_load_policy: '3',
-    enablejsapi: '1',
     controls: '1',
   });
 
@@ -127,30 +122,6 @@ export function buildYouTubeEmbedUrl(videoId: string, options: YouTubeEmbedOptio
   }
   if (options.mute) {
     params.set('mute', '1');
-  }
-
-  const runtimeOrigin =
-    options.origin ||
-    (typeof window !== 'undefined' &&
-    window.location &&
-    /^https?:\/\//i.test(window.location.origin)
-      ? window.location.origin
-      : '');
-
-  if (runtimeOrigin) {
-    params.set('origin', runtimeOrigin);
-  }
-
-  const runtimeReferrer =
-    options.widgetReferrer ||
-    (typeof window !== 'undefined' &&
-    window.location &&
-    /^https?:\/\//i.test(window.location.href)
-      ? window.location.href
-      : '');
-
-  if (runtimeReferrer) {
-    params.set('widget_referrer', runtimeReferrer);
   }
 
   return `${host}/embed/${videoId}?${params.toString()}`;
