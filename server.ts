@@ -8774,7 +8774,7 @@ FORMAT YOUR RESPONSE IN JSON STRICTLY:
     if (cat.includes('ENERGY') || cat.includes('POWER') || cat.includes('OIL') || cat.includes('FUEL')) {
       return 'https://images.unsplash.com/photo-1473341304170-971dccb5ac1e?auto=format&fit=crop&w=1200&q=80';
     }
-    return 'https://images.unsplash.com/photo-1590283603385-17ffb3a7f29f?auto=format&fit=crop&w=1200&q=80';
+    return 'https://www.econmatrix.lk/og-em-logo.png';
   }
 
   function getPublicBaseUrl(req: express.Request): string {
@@ -8938,10 +8938,10 @@ FORMAT YOUR RESPONSE IN JSON STRICTLY:
       },
       "publisher": {
         "@type": "Organization",
-        "name": "LankaEcon",
+        "name": "Econ Matrix",
         "logo": {
           "@type": "ImageObject",
-          "url": "https://images.unsplash.com/photo-1590283603385-17ffb3a7f29f?auto=format&fit=crop&w=600&q=80"
+          "url": ${JSON.stringify(`${baseUrl}/favicon-512x512.png`)}
         }
       }
     }
