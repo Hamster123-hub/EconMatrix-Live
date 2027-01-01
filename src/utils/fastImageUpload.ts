@@ -1,4 +1,5 @@
 import { MediaAsset } from '../types';
+import { getStaffToken } from './authSession';
 
 export interface FastImageUploadOptions {
   title?: string;
@@ -147,6 +148,10 @@ function sendBinaryUpload(
     xhr.open('POST', url, true);
     xhr.timeout = 45000;
     xhr.setRequestHeader('Content-Type', mimeType || 'application/octet-stream');
+    const staffToken = getStaffToken();
+    if (staffToken) {
+      xhr.setRequestHeader('Authorization', `Bearer ${staffToken}`);
+    }
 
     if (onProgress) {
       xhr.upload.onprogress = (ev) => {

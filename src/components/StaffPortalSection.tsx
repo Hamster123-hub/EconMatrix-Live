@@ -12,6 +12,7 @@ import { RichArticleEditor } from './RichArticleEditor';
 import { VideoPlayerBox } from './VideoPlayerBox';
 import { parseVideoInput, isVideoStory } from '../utils/videoUtils';
 import { uploadImageFast } from '../utils/fastImageUpload';
+import { setStaffToken, clearStaffToken } from '../utils/authSession';
 
 interface StaffPortalSectionProps {
   isLoggedIn: boolean;
@@ -70,15 +71,43 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
   } | null>(null);
   
   // Auth state
-  const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [regType, setRegType] = useState<'owner' | 'employee'>('owner');
+  const [mode, setMode] = useState<'login' | 'register' | 'setup'>('login');
+  const [ownerConfigured, setOwnerConfigured] = useState<boolean | null>(null);
+  const [ownerEnvManaged, setOwnerEnvManaged] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [department, setDepartment] = useState('Macroeconomic & Markets Desk');
   const [authError, setAuthError] = useState('');
   const [authSuccess, setAuthSuccess] = useState('');
   const [allEmployees, setAllEmployees] = useState<EmployeeRecord[]>([]);
+
+  // Check whether an owner account has been configured on first visit
+  useEffect(() => {
+    if (isLoggedIn) return;
+    let active = true;
+    fetch('/api/employee/setup-status')
+      .then((r) => r.json())
+      .then((data) => {
+        if (!active) return;
+        const configured = Boolean(data?.ownerConfigured);
+        setOwnerConfigured(configured);
+        setOwnerEnvManaged(Boolean(data?.envManaged));
+        if (!configured) {
+          setMode('setup');
+          if (!email && data?.suggestedOwnerEmail) {
+            setEmail(data.suggestedOwnerEmail);
+          }
+        }
+      })
+      .catch(() => {
+        if (active) setOwnerConfigured(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isLoggedIn]);
 
   // Employee Onboarding Fields
   const [empAge, setEmpAge] = useState('');
@@ -94,6 +123,7 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
   const [showAddStaffModal, setShowAddStaffModal] = useState(false);
   const [newStaffName, setNewStaffName] = useState('');
   const [newStaffEmail, setNewStaffEmail] = useState('');
+  const [newStaffPassword, setNewStaffPassword] = useState('');
   const [newStaffDept, setNewStaffDept] = useState('Newsroom Editorial Desk');
   const [newStaffRole, setNewStaffRole] = useState<'editor' | 'analyst' | 'admin'>('editor');
   const [newStaffPlatforms, setNewStaffPlatforms] = useState<string[]>(['lanka_econ', 'econ_academy', 'lanka_ink']);
@@ -947,6 +977,7 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError('');
+    setAuthSuccess('');
     try {
       const res = await fetch('/api/employee/login', {
         method: 'POST',
@@ -954,7 +985,9 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
         body: JSON.stringify({ email, password }),
       });
       const data = await res.json();
-      if (data.success && data.employee) {
+      if (data.success && data.employee && data.token) {
+        setStaffToken(data.token);
+        setPassword('');
         setIsLoggedIn(true);
         setCurrentUser(data.employee);
       } else {
@@ -965,15 +998,57 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
     }
   };
 
+  const handleBootstrapOwner = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError('');
+    setAuthSuccess('');
+
+    if (password.length < 8) {
+      setAuthError('Please choose a strong owner password of at least 8 characters.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setAuthError('Password confirmation does not match.');
+      return;
+    }
+
+    try {
+      const res = await fetch('/api/employee/bootstrap-owner', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName: fullName.trim() || 'Company Owner & Publisher',
+          email: email.trim(),
+          password,
+        }),
+      });
+      const data = await res.json();
+      if (data.success && data.employee && data.token) {
+        setStaffToken(data.token);
+        setOwnerConfigured(true);
+        setPassword('');
+        setConfirmPassword('');
+        setIsLoggedIn(true);
+        setCurrentUser(data.employee);
+      } else {
+        setAuthError(data.message || 'Could not complete initial owner setup.');
+      }
+    } catch {
+      setAuthError('Connection error during owner setup.');
+    }
+  };
+
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError('');
     setAuthSuccess('');
 
-    const isOwner = regType === 'owner' || email.toLowerCase().includes('owner') || email.toLowerCase().includes('ranul');
-
-    if (!isOwner && (!empNic || !empTin || !empAccountNum)) {
+    if (!empNic || !empTin || !empAccountNum) {
       setAuthError('Please fill in all mandatory Sri Lankan registration fields (National ID, TIN, and Bank Account).');
+      return;
+    }
+    if (password.length < 8) {
+      setAuthError('Security password must be at least 8 characters long.');
       return;
     }
 
@@ -985,25 +1060,21 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
           fullName,
           email,
           password,
-          department: isOwner ? 'Publisher & Executive Owner Desk' : department,
-          isOwnerRequested: isOwner,
-          age: isOwner ? undefined : (empAge ? Number(empAge) : undefined),
-          nicNumber: isOwner ? undefined : empNic,
-          tinNumber: isOwner ? undefined : empTin,
-          bankName: isOwner ? undefined : empBankName,
-          accountNumber: isOwner ? undefined : empAccountNum,
-          branchName: isOwner ? undefined : empBranchName,
-          requestedSites: isOwner ? ['lanka_econ', 'econ_academy', 'lanka_ink'] : empRequestedSites,
+          department,
+          age: empAge ? Number(empAge) : undefined,
+          nicNumber: empNic,
+          tinNumber: empTin,
+          bankName: empBankName,
+          accountNumber: empAccountNum,
+          branchName: empBranchName,
+          requestedSites: empRequestedSites,
         }),
       });
       const data = await res.json();
       if (data.success && data.employee) {
         setAuthSuccess(data.message);
-        if (data.employee.status === 'authorized') {
-          setIsLoggedIn(true);
-          setCurrentUser(data.employee);
-        }
-        fetchEmployees();
+        setPassword('');
+        setMode('login');
       } else {
         setAuthError(data.message || 'Registration failed.');
       }
@@ -1053,27 +1124,31 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
   // Owner Function: Add Employee Directly
   const handleAddDirectStaff = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newStaffEmail || !newStaffName) return;
+    if (!newStaffEmail || !newStaffName || newStaffPassword.length < 8) {
+      alert('Please enter full name, corporate email, and an initial password of at least 8 characters.');
+      return;
+    }
 
     try {
-      const res = await fetch('/api/employee/register', {
+      const res = await fetch('/api/employee/add-direct', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           fullName: newStaffName,
           email: newStaffEmail,
-          password: 'LankaStaff2026!',
+          password: newStaffPassword,
           department: newStaffDept,
-          isOwnerRequested: false,
+          role: newStaffRole === 'admin' ? 'editor' : newStaffRole,
+          accessibleSites: newStaffPlatforms,
         }),
       });
       const data = await res.json();
       if (data.success && data.employee) {
-        // Automatically authorize and set platform desks
-        await handleAuthorizeEmployee(data.employee.id, 'authorized', newStaffPlatforms);
+        fetchEmployees();
         setShowAddStaffModal(false);
         setNewStaffName('');
         setNewStaffEmail('');
+        setNewStaffPassword('');
       } else {
         alert(data.message || 'Error adding staff member.');
       }
@@ -1414,10 +1489,16 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
         <div className="text-center space-y-2">
           <Shield className="w-12 h-12 text-[#0284C7] mx-auto" />
           <h2 className="font-extrabold text-2xl text-[#0B1E36] uppercase">
-            {mode === 'login' ? 'Staff Corporate Portal' : 'Register New Staff'}
+            {mode === 'setup'
+              ? 'First-Time Owner Setup'
+              : mode === 'login'
+                ? 'Staff Corporate Portal'
+                : 'Employee Access Request'}
           </h2>
           <p className="text-xs text-slate-600">
-            LankaEcon Central CMS Engine & Operations Desk
+            {mode === 'setup'
+              ? 'Claim your Econ Matrix Owner account with a private, encrypted password.'
+              : 'LankaEcon Central CMS Engine & Operations Desk'}
           </p>
         </div>
 
@@ -1433,8 +1514,77 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
           </div>
         )}
 
-        {mode === 'login' ? (
+        {mode === 'setup' && ownerConfigured === false ? (
+          <form onSubmit={handleBootstrapOwner} className="space-y-4 text-xs">
+            <div className="bg-amber-50 border border-amber-300 text-amber-950 p-3 text-[11px] leading-relaxed">
+              <strong>One-Time Security Activation:</strong> Set your private Owner email and password below. Once claimed, this setup screen locks automatically so nobody else can take over your admin desk.
+            </div>
+
+            <div>
+              <label className="block text-slate-700 font-bold mb-1">Owner Full Name *</label>
+              <input
+                type="text"
+                required
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder="e.g. Ranul (Company Owner & Publisher)"
+                className="w-full bg-slate-50 border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
+
+            <div>
+              <label className="block text-slate-700 font-bold mb-1">Owner Corporate Email *</label>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="owner@econmatrix.lk"
+                className="w-full bg-slate-50 border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
+
+            <div>
+              <label className="block text-slate-700 font-bold mb-1">Create Strong Owner Password (min. 8 chars) *</label>
+              <input
+                type="password"
+                required
+                minLength={8}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Choose a unique strong password"
+                className="w-full bg-slate-50 border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
+
+            <div>
+              <label className="block text-slate-700 font-bold mb-1">Confirm Owner Password *</label>
+              <input
+                type="password"
+                required
+                minLength={8}
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Re-enter your password"
+                className="w-full bg-slate-50 border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="w-full bg-[#0B1E36] hover:bg-slate-900 text-white font-extrabold py-3 uppercase tracking-wider text-xs transition cursor-pointer"
+            >
+              Claim Owner Account & Lock Setup
+            </button>
+          </form>
+        ) : mode === 'login' ? (
           <form onSubmit={handleLogin} className="space-y-4 text-xs">
+            {ownerEnvManaged && (
+              <div className="bg-slate-50 border border-slate-200 text-slate-600 p-2.5 text-[11px]">
+                Owner credentials are secured via server environment secrets.
+              </div>
+            )}
+
             <div>
               <label className="block text-slate-700 font-bold mb-1">Corporate Email</label>
               <input
@@ -1442,7 +1592,7 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="e.g. owner@lankaecon.lk"
+                placeholder="e.g. owner@econmatrix.lk"
                 className="w-full bg-slate-50 border border-slate-300 px-3 py-2 text-xs"
               />
             </div>
@@ -1467,53 +1617,34 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
             </button>
 
             <p className="text-center text-[11px] text-slate-500 pt-2">
-              New employee or owner?{' '}
+              New editorial staff member?{' '}
               <button
                 type="button"
-                onClick={() => setMode('register')}
+                onClick={() => {
+                  setAuthError('');
+                  setAuthSuccess('');
+                  setMode('register');
+                }}
                 className="text-[#0284C7] font-bold hover:underline cursor-pointer"
               >
-                Register Account
+                Request Employee Account
               </button>
             </p>
           </form>
         ) : (
           <form onSubmit={handleRegister} className="space-y-4 text-xs">
-            <div className="bg-slate-100 p-2 border border-slate-300 flex gap-2">
-              <button
-                type="button"
-                onClick={() => setRegType('owner')}
-                className={`flex-1 py-2 px-2 text-[11px] font-bold uppercase transition ${
-                  regType === 'owner'
-                    ? 'bg-[#0B1E36] text-white shadow-xs'
-                    : 'bg-white text-slate-700 hover:bg-slate-200'
-                }`}
-              >
-                1. Owner Sign-in / Create
-              </button>
-              <button
-                type="button"
-                onClick={() => setRegType('employee')}
-                className={`flex-1 py-2 px-2 text-[11px] font-bold uppercase transition ${
-                  regType === 'employee'
-                    ? 'bg-[#0B1E36] text-white shadow-xs'
-                    : 'bg-white text-slate-700 hover:bg-slate-200'
-                }`}
-              >
-                2. Employee Register Account
-              </button>
+            <div className="bg-slate-50 border border-slate-300 p-2.5 text-[11px] text-slate-700">
+              New employee registrations start with <strong>pending</strong> status and require explicit approval from the Company Owner before accessing any backend desk.
             </div>
 
             <div>
-              <label className="block text-slate-700 font-bold mb-1">
-                {regType === 'owner' ? 'Owner Full Name *' : 'Name of Employee *'}
-              </label>
+              <label className="block text-slate-700 font-bold mb-1">Name of Employee *</label>
               <input
                 type="text"
                 required
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
-                placeholder={regType === 'owner' ? "e.g. Ranul (Business Owner)" : "e.g. Kanishka Perera"}
+                placeholder="e.g. Kanishka Perera"
                 className="w-full bg-slate-50 border border-slate-300 px-3 py-2 text-xs"
               />
             </div>
@@ -1525,148 +1656,145 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder={regType === 'owner' ? "owner@lankaecon.lk" : "kanishka@lankaecon.lk"}
+                placeholder="kanishka@econmatrix.lk"
                 className="w-full bg-slate-50 border border-slate-300 px-3 py-2 text-xs"
               />
             </div>
 
-            {regType === 'employee' && (
-              <>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-slate-700 font-bold mb-1">Age *</label>
-                    <input
-                      type="number"
-                      required
-                      value={empAge}
-                      onChange={(e) => setEmpAge(e.target.value)}
-                      placeholder="e.g. 29"
-                      className="w-full bg-slate-50 border border-slate-300 px-3 py-2 text-xs"
-                    />
-                  </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-slate-700 font-bold mb-1">Age *</label>
+                <input
+                  type="number"
+                  required
+                  value={empAge}
+                  onChange={(e) => setEmpAge(e.target.value)}
+                  placeholder="e.g. 29"
+                  className="w-full bg-slate-50 border border-slate-300 px-3 py-2 text-xs"
+                />
+              </div>
 
-                  <div>
-                    <label className="block text-slate-700 font-bold mb-1">National ID (NIC) *</label>
-                    <input
-                      type="text"
-                      required
-                      value={empNic}
-                      onChange={(e) => setEmpNic(e.target.value)}
-                      placeholder="e.g. 199518200382"
-                      className="w-full bg-slate-50 border border-slate-300 px-3 py-2 text-xs"
-                    />
-                  </div>
-                </div>
+              <div>
+                <label className="block text-slate-700 font-bold mb-1">National ID (NIC) *</label>
+                <input
+                  type="text"
+                  required
+                  value={empNic}
+                  onChange={(e) => setEmpNic(e.target.value)}
+                  placeholder="e.g. 199518200382"
+                  className="w-full bg-slate-50 border border-slate-300 px-3 py-2 text-xs"
+                />
+              </div>
+            </div>
 
+            <div>
+              <label className="block text-slate-700 font-bold mb-1">TIN / Sri Lanka Tax Number *</label>
+              <input
+                type="text"
+                required
+                value={empTin}
+                onChange={(e) => setEmpTin(e.target.value)}
+                placeholder="e.g. TIN-981029381"
+                className="w-full bg-slate-50 border border-slate-300 px-3 py-2 text-xs font-mono"
+              />
+            </div>
+
+            <div className="p-3 bg-slate-50 border border-slate-200 space-y-2">
+              <span className="font-extrabold text-[#0B1E36] block text-[11px] uppercase">
+                Salary Remittance Bank Account Details *
+              </span>
+
+              <div>
+                <label className="block text-slate-600 font-bold mb-0.5 text-[10px]">Bank Name</label>
+                <select
+                  value={empBankName}
+                  onChange={(e) => setEmpBankName(e.target.value)}
+                  className="w-full bg-white border border-slate-300 px-2 py-1.5 text-xs font-bold"
+                >
+                  <option value="Commercial Bank of Ceylon">Commercial Bank of Ceylon</option>
+                  <option value="Sampath Bank PLC">Sampath Bank PLC</option>
+                  <option value="Bank of Ceylon (BOC)">Bank of Ceylon (BOC)</option>
+                  <option value="Hatton National Bank (HNB)">Hatton National Bank (HNB)</option>
+                  <option value="NDB Bank PLC">NDB Bank PLC</option>
+                  <option value="DFCC Bank">DFCC Bank</option>
+                  <option value="Nations Trust Bank (NTB)">Nations Trust Bank (NTB)</option>
+                  <option value="Seylan Bank PLC">Seylan Bank PLC</option>
+                  <option value="People's Bank Sri Lanka">People's Bank Sri Lanka</option>
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-slate-700 font-bold mb-1">TIN / Sri Lanka Tax Number *</label>
+                  <label className="block text-slate-600 font-bold mb-0.5 text-[10px]">Account Number *</label>
                   <input
                     type="text"
                     required
-                    value={empTin}
-                    onChange={(e) => setEmpTin(e.target.value)}
-                    placeholder="e.g. TIN-981029381"
-                    className="w-full bg-slate-50 border border-slate-300 px-3 py-2 text-xs font-mono"
+                    value={empAccountNum}
+                    onChange={(e) => setEmpAccountNum(e.target.value)}
+                    placeholder="1000392810"
+                    className="w-full bg-white border border-slate-300 px-2 py-1.5 text-xs font-mono"
                   />
                 </div>
 
-                <div className="p-3 bg-slate-50 border border-slate-200 space-y-2">
-                  <span className="font-extrabold text-[#0B1E36] block text-[11px] uppercase">
-                    Salary Remittance Bank Account Details *
-                  </span>
-                  
-                  <div>
-                    <label className="block text-slate-600 font-bold mb-0.5 text-[10px]">Bank Name</label>
-                    <select
-                      value={empBankName}
-                      onChange={(e) => setEmpBankName(e.target.value)}
-                      className="w-full bg-white border border-slate-300 px-2 py-1.5 text-xs font-bold"
-                    >
-                      <option value="Commercial Bank of Ceylon">Commercial Bank of Ceylon</option>
-                      <option value="Sampath Bank PLC">Sampath Bank PLC</option>
-                      <option value="Bank of Ceylon (BOC)">Bank of Ceylon (BOC)</option>
-                      <option value="Hatton National Bank (HNB)">Hatton National Bank (HNB)</option>
-                      <option value="NDB Bank PLC">NDB Bank PLC</option>
-                      <option value="DFCC Bank">DFCC Bank</option>
-                      <option value="Nations Trust Bank (NTB)">Nations Trust Bank (NTB)</option>
-                      <option value="Seylan Bank PLC">Seylan Bank PLC</option>
-                      <option value="People's Bank Sri Lanka">People's Bank Sri Lanka</option>
-                    </select>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="block text-slate-600 font-bold mb-0.5 text-[10px]">Account Number *</label>
-                      <input
-                        type="text"
-                        required
-                        value={empAccountNum}
-                        onChange={(e) => setEmpAccountNum(e.target.value)}
-                        placeholder="1000392810"
-                        className="w-full bg-white border border-slate-300 px-2 py-1.5 text-xs font-mono"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-slate-600 font-bold mb-0.5 text-[10px]">Branch Name</label>
-                      <input
-                        type="text"
-                        value={empBranchName}
-                        onChange={(e) => setEmpBranchName(e.target.value)}
-                        placeholder="Colombo Main"
-                        className="w-full bg-white border border-slate-300 px-2 py-1.5 text-xs"
-                      />
-                    </div>
-                  </div>
-                </div>
-
                 <div>
-                  <label className="block text-slate-700 font-bold mb-1">Primary Department</label>
-                  <select
-                    value={department}
-                    onChange={(e) => setDepartment(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-300 px-3 py-2 text-xs"
-                  >
-                    <option value="Macroeconomic & Markets Desk (LankaEcon)">Macroeconomic & Markets Desk (LankaEcon)</option>
-                    <option value="Econ Academy Faculty Desk">Econ Academy Faculty Desk</option>
-                    <option value="Ink & Canvas Atelier Desk">Ink & Canvas Atelier Desk</option>
-                    <option value="Advertising & Enterprise Operations">Advertising & Enterprise Operations</option>
-                  </select>
+                  <label className="block text-slate-600 font-bold mb-0.5 text-[10px]">Branch Name</label>
+                  <input
+                    type="text"
+                    value={empBranchName}
+                    onChange={(e) => setEmpBranchName(e.target.value)}
+                    placeholder="Colombo Main"
+                    className="w-full bg-white border border-slate-300 px-2 py-1.5 text-xs"
+                  />
                 </div>
-
-                <div>
-                  <label className="block text-slate-700 font-bold mb-1">Requested Business Areas (Select 1, 2, or all 3)</label>
-                  <div className="space-y-1.5 bg-slate-50 p-2.5 border border-slate-200">
-                    {[
-                      { id: 'lanka_econ', label: '1. LankaEcon (Macroeconomics & Newsroom)' },
-                      { id: 'econ_academy', label: '2. Econ Academy (Masterclasses & Courses)' },
-                      { id: 'lanka_ink', label: '3. Ink and Canvas (Literature & Atelier)' },
-                    ].map((area) => (
-                      <label key={area.id} className="flex items-center gap-2 cursor-pointer font-bold text-slate-800 text-[11px]">
-                        <input
-                          type="checkbox"
-                          checked={empRequestedSites.includes(area.id as any)}
-                          onChange={(e) => {
-                            if (e.target.checked) {
-                              setEmpRequestedSites([...empRequestedSites, area.id as any]);
-                            } else {
-                              setEmpRequestedSites(empRequestedSites.filter(x => x !== area.id));
-                            }
-                          }}
-                        />
-                        <span>{area.label}</span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              </>
-            )}
+              </div>
+            </div>
 
             <div>
-              <label className="block text-slate-700 font-bold mb-1">Security Password *</label>
+              <label className="block text-slate-700 font-bold mb-1">Primary Department</label>
+              <select
+                value={department}
+                onChange={(e) => setDepartment(e.target.value)}
+                className="w-full bg-slate-50 border border-slate-300 px-3 py-2 text-xs"
+              >
+                <option value="Macroeconomic & Markets Desk (LankaEcon)">Macroeconomic & Markets Desk (LankaEcon)</option>
+                <option value="Econ Academy Faculty Desk">Econ Academy Faculty Desk</option>
+                <option value="Ink & Canvas Atelier Desk">Ink & Canvas Atelier Desk</option>
+                <option value="Advertising & Enterprise Operations">Advertising & Enterprise Operations</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-slate-700 font-bold mb-1">Requested Business Areas (Select 1, 2, or all 3)</label>
+              <div className="space-y-1.5 bg-slate-50 p-2.5 border border-slate-200">
+                {[
+                  { id: 'lanka_econ', label: '1. LankaEcon (Macroeconomics & Newsroom)' },
+                  { id: 'econ_academy', label: '2. Econ Academy (Masterclasses & Courses)' },
+                  { id: 'lanka_ink', label: '3. Ink and Canvas (Literature & Atelier)' },
+                ].map((area) => (
+                  <label key={area.id} className="flex items-center gap-2 cursor-pointer font-bold text-slate-800 text-[11px]">
+                    <input
+                      type="checkbox"
+                      checked={empRequestedSites.includes(area.id as any)}
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setEmpRequestedSites([...empRequestedSites, area.id as any]);
+                        } else {
+                          setEmpRequestedSites(empRequestedSites.filter(x => x !== area.id));
+                        }
+                      }}
+                    />
+                    <span>{area.label}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-slate-700 font-bold mb-1">Security Password (min. 8 characters) *</label>
               <input
                 type="password"
                 required
+                minLength={8}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
@@ -1678,14 +1806,18 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
               type="submit"
               className="w-full bg-[#0284C7] hover:bg-sky-700 text-white font-extrabold py-3 uppercase tracking-wider text-xs transition cursor-pointer"
             >
-              {regType === 'owner' ? 'Register Business Owner Account' : 'Submit Employee Onboarding Record'}
+              Submit Employee Onboarding Record
             </button>
 
             <p className="text-center text-[11px] text-slate-500 pt-2">
               Already registered?{' '}
               <button
                 type="button"
-                onClick={() => setMode('login')}
+                onClick={() => {
+                  setAuthError('');
+                  setAuthSuccess('');
+                  setMode('login');
+                }}
                 className="text-[#0284C7] font-bold hover:underline cursor-pointer"
               >
                 Back to Login
@@ -1759,6 +1891,8 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
 
           <button
             onClick={() => {
+              fetch('/api/employee/logout', { method: 'POST' }).catch(() => {});
+              clearStaffToken();
               setIsLoggedIn(false);
               setCurrentUser(null);
             }}
@@ -4325,7 +4459,20 @@ export const StaffPortalSection: React.FC<StaffPortalSectionProps> = ({
                   required
                   value={newStaffEmail}
                   onChange={(e) => setNewStaffEmail(e.target.value)}
-                  placeholder="e.g. kasun@lankaecon.lk"
+                  placeholder="e.g. kasun@econmatrix.lk"
+                  className="w-full bg-slate-50 border border-slate-300 px-3 py-2 text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-700 font-bold mb-1">Initial Security Password (min. 8 chars) *</label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={newStaffPassword}
+                  onChange={(e) => setNewStaffPassword(e.target.value)}
+                  placeholder="Set a strong initial password for this employee"
                   className="w-full bg-slate-50 border border-slate-300 px-3 py-2 text-xs"
                 />
               </div>

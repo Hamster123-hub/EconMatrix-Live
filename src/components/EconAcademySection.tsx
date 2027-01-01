@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import DOMPurify from 'dompurify';
 import { ScholarWriter, EconMediaContent, EconBook, EconScholarArticle, EconCourse } from '../types';
 import { BookOpen, Video, FileText, Award, Download, Play, Users, Search, Plus, Sparkles, Send, Sliders, ChevronDown, ChevronUp, History, Printer, Copy, Check, X, Share2, ExternalLink, Bookmark, ArrowLeft, Lock, ShieldCheck, KeyRound } from 'lucide-react';
 import { PublisherSubmissionModal } from './PublisherSubmissionModal';
@@ -157,14 +158,30 @@ export const EconAcademySection: React.FC<EconAcademySectionProps> = ({ language
     };
   }, []);
 
+  const escapeHtml = (value: string) =>
+    String(value || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+
   const openStandaloneWindow = (title: string, categoryTag: string, htmlContent: string) => {
-    const newWin = window.open('', '_blank');
+    const newWin = window.open('', '_blank', 'noopener,noreferrer');
     if (newWin) {
+      const safeTitle = escapeHtml(title);
+      const safeCategory = escapeHtml(categoryTag);
+      const safeBodyHtml = DOMPurify.sanitize(htmlContent, {
+        USE_PROFILES: { html: true },
+        ADD_TAGS: ['iframe'],
+        ADD_ATTR: ['allow', 'allowfullscreen', 'referrerpolicy', 'style'],
+        FORBID_TAGS: ['script', 'object', 'embed', 'form', 'base'],
+      });
       newWin.document.write(`
         <!DOCTYPE html>
         <html>
           <head>
-            <title>${title.replace(/"/g, '&quot;')} - LankaEcon Academy</title>
+            <title>${safeTitle} - Econ Matrix Academy</title>
             <meta charset="utf-8">
             <meta name="viewport" content="width=device-width, initial-scale=1.0">
             <script src="https://cdn.tailwindcss.com"></script>
@@ -177,15 +194,15 @@ export const EconAcademySection: React.FC<EconAcademySectionProps> = ({ language
           </head>
           <body class="max-w-4xl mx-auto">
             <div class="border-b-2 border-slate-900 pb-4 mb-6 font-mono text-xs text-amber-900 font-bold uppercase tracking-wider flex flex-wrap justify-between gap-2">
-              <span>LANKAECON ACADEMY • UNIVERSITY & POLICY RESEARCH HUB</span>
-              <span>${categoryTag.replace(/"/g, '&quot;')}</span>
+              <span>ECON MATRIX ACADEMY • UNIVERSITY & POLICY RESEARCH HUB</span>
+              <span>${safeCategory}</span>
             </div>
-            <h1 class="text-3xl md:text-4xl font-black text-slate-950 mb-6 leading-tight font-serif">${title}</h1>
+            <h1 class="text-3xl md:text-4xl font-black text-slate-950 mb-6 leading-tight font-serif">${safeTitle}</h1>
             <div class="prose max-w-none leading-relaxed text-slate-900 font-serif space-y-4">
-              ${htmlContent}
+              ${safeBodyHtml}
             </div>
             <div class="mt-12 pt-6 border-t border-slate-300 font-sans text-xs text-slate-500 text-center">
-              Published on LankaEcon Academy Journal & Faculty Desk • All Rights Reserved
+              Published on Econ Matrix Academy Journal & Faculty Desk • All Rights Reserved
             </div>
           </body>
         </html>

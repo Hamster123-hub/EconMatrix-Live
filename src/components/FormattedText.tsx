@@ -1,6 +1,26 @@
 import React from 'react';
+import DOMPurify from 'dompurify';
 import { ExternalLink, FileText, CheckCircle2 } from 'lucide-react';
 import { sanitizeAndFormatBookText, formatMathExpression } from '../utils/bookTextSanitizer';
+
+function sanitizeSafeHref(rawUrl: string): string {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return '#';
+  const lowered = trimmed.replace(/[\u0000-\u001F\s]+/g, '').toLowerCase();
+  if (lowered.startsWith('javascript:') || lowered.startsWith('vbscript:') || lowered.startsWith('data:')) {
+    return '#';
+  }
+  if (
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('mailto:') ||
+    trimmed.startsWith('/') ||
+    trimmed.startsWith('#')
+  ) {
+    return trimmed;
+  }
+  return `https://${trimmed}`;
+}
 
 interface FormattedTextProps {
   content?: string;
@@ -115,10 +135,11 @@ const renderInlineMarkdown = (text: string, isDarkBg = false): React.ReactNode[]
     if (part.startsWith('[') && part.includes('](') && part.endsWith(')')) {
       const match = part.match(/^\[(.*?)\]\((.*?)\)$/);
       if (match) {
+        const safeHref = sanitizeSafeHref(match[2]);
         return (
           <a
             key={i}
-            href={match[2]}
+            href={safeHref}
             target="_blank"
             rel="noopener noreferrer"
             className="text-[#0284C7] hover:underline font-bold inline-flex items-center gap-0.5"
@@ -319,7 +340,12 @@ export const FormattedText: React.FC<FormattedTextProps> = ({
             [&_th]:p-3 [&_th]:border [&_th]:border-slate-700 [&_th]:text-left
             [&_td]:p-3 [&_td]:border [&_td]:border-slate-300 [&_td]:text-slate-900
             [&_tr:nth-child(even)]:bg-slate-50 [&_tr:hover]:bg-amber-50/50`}
-          dangerouslySetInnerHTML={{ __html: resolvedContent }}
+          dangerouslySetInnerHTML={{
+            __html: DOMPurify.sanitize(resolvedContent, {
+              USE_PROFILES: { html: true },
+              FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form', 'input', 'textarea', 'base'],
+            }),
+          }}
         />
       ) : (
         /* MARKDOWN & TEXT BLOCK PARSER */

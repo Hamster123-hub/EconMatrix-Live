@@ -1,5 +1,7 @@
 import express from 'express';
 import compression from 'compression';
+import crypto from 'crypto';
+import net from 'net';
 import path from 'path';
 import fs from 'fs';
 import PDFDocument from 'pdfkit';
@@ -601,6 +603,7 @@ function buildStorePayload() {
     bookPurchasesStore,
     adCampaignsStore,
     treasuryAuctionStore,
+    employeesStore,
   };
 }
 
@@ -765,6 +768,16 @@ function loadStoresFromDisk() {
           ...treasuryAuctionStore,
           ...parsed.treasuryAuctionStore,
         };
+      }
+      if (Array.isArray(parsed.employeesStore) && parsed.employeesStore.length > 0) {
+        employeesStore = parsed.employeesStore
+          .filter((emp: EmployeeRecord) => emp && emp.email && emp.password !== 'LankaEcon2026!' && emp.password !== 'LankaStaff2026!')
+          .map((emp: EmployeeRecord) => ({
+            ...emp,
+            password: emp.password && !emp.password.startsWith('scrypt$')
+              ? hashPassword(emp.password)
+              : emp.password,
+          }));
       }
       console.log('✓ Successfully loaded persisted database from disk (data_store.json)!');
     }
@@ -984,40 +997,93 @@ const AD_SLOT_PRICING: AdSlotPricing[] = [
 
 let transactionsStore: any[] = [];
 
-let employeesStore: EmployeeRecord[] = [
-  {
-    id: 'emp-owner-001',
-    fullName: 'Ranul (Company Owner & Publisher)',
-    email: 'owner@lankaecon.lk',
-    password: 'LankaEcon2026!',
-    role: 'owner',
-    department: 'Executive Board & Publishing',
-    employeeIdNumber: 'LK-OWNER-001',
-    status: 'authorized',
-    registeredAt: new Date(Date.now() - 3600000 * 24 * 30).toISOString(),
-    accessibleSites: ['lanka_econ', 'econ_academy', 'lanka_ink'],
-  },
-  {
-    id: 'emp-staff-002',
-    fullName: 'Nirmalie Alahakone',
-    email: 'nirmalie@lankaecon.lk',
-    password: 'LankaEcon2026!',
-    role: 'editor',
-    department: 'Macroeconomic & Markets Desk',
-    employeeIdNumber: 'LK-ED-002',
-    status: 'authorized',
-    registeredAt: new Date(Date.now() - 3600000 * 24 * 15).toISOString(),
-    accessibleSites: ['lanka_econ', 'econ_academy', 'lanka_ink'],
-    age: 32,
-    nicNumber: '199458200391',
-    tinNumber: 'TIN-991029381',
-    bankDetails: {
-      bankName: 'Commercial Bank of Ceylon',
-      accountNumber: '1000392810',
-      branchName: 'Colombo Main Branch',
-    },
-  },
-];
+// =========================================================================
+// CRYPTOGRAPHIC PASSWORD HASHING, TIMING-SAFE COMPARISON & SSRF PROTECTION
+// =========================================================================
+function hashPassword(plain: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(plain, salt, 64).toString('hex');
+  return `scrypt$${salt}$${derived}`;
+}
+
+function verifyPassword(plain: string, stored?: string): boolean {
+  if (!plain || !stored || !stored.startsWith('scrypt$')) return false;
+  const parts = stored.split('$');
+  if (parts.length !== 3) return false;
+  try {
+    const [, salt, hashHex] = parts;
+    const expected = Buffer.from(hashHex, 'hex');
+    const actual = crypto.scryptSync(plain, salt, expected.length);
+    return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+  } catch {
+    return false;
+  }
+}
+
+function safeTimingCompare(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  const hashA = crypto.createHash('sha256').update(a).digest();
+  const hashB = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+function isPrivateOrReservedIp(ip: string): boolean {
+  const normalized = ip.toLowerCase().replace(/^\[|\]$/g, '');
+  if (normalized.startsWith('::ffff:')) {
+    return isPrivateOrReservedIp(normalized.slice(7));
+  }
+  const ipVersion = net.isIP(normalized);
+  if (ipVersion === 4) {
+    const parts = normalized.split('.').map(Number);
+    if (parts.length !== 4 || parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) return true;
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true; // Cloud metadata & link-local
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+    if (a >= 224) return true; // Multicast & reserved
+    return false;
+  }
+  if (ipVersion === 6) {
+    if (normalized === '::1' || normalized === '::') return true;
+    if (normalized.startsWith('fc') || normalized.startsWith('fd')) return true; // Unique local
+    if (normalized.startsWith('fe8') || normalized.startsWith('fe9') || normalized.startsWith('fea') || normalized.startsWith('feb')) return true; // Link-local
+    if (normalized.startsWith('ff')) return true; // Multicast
+    return false;
+  }
+  return false;
+}
+
+function isSafePublicHttpUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    if (parsed.username || parsed.password) return false;
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+    if (!host) return false;
+    if (
+      host === 'localhost' ||
+      host.endsWith('.localhost') ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      host === 'metadata.google.internal' ||
+      host === 'metadata'
+    ) {
+      return false;
+    }
+    // Block obfuscated integer/hex/octal IP hostnames (e.g. http://2130706433 or http://0x7f000001)
+    if (/^(0x[0-9a-f]+|\d+|0[0-7]+(\.0?[0-7]+)*)$/i.test(host)) {
+      return false;
+    }
+    if (isPrivateOrReservedIp(host)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+let employeesStore: EmployeeRecord[] = [];
 
 // SRI LANKA TAX INVOICES STORE (IRD VAT 18% & SSCL 2.5% COMPLIANT)
 let taxInvoicesStore: TaxInvoice[] = [];
@@ -1025,29 +1091,29 @@ let taxInvoicesStore: TaxInvoice[] = [];
 // SRI LANKA STATUTORY PAYROLL STORE (EPF 12%/8% & ETF 3%)
 let payrollStore: PayrollRecord[] = [];
 
-// ENTERPRISE ERP INTEGRATION GATEWAY CONFIG
+// ENTERPRISE ERP INTEGRATION GATEWAY CONFIG (loaded strictly from environment secrets)
 let erpConfigStore: ErpApiConfig = {
-  apiKey: 'LANKAECON-ERP-LIVE-KEY-2026-X99',
+  apiKey: process.env.ERP_API_KEY || '',
   enabledServices: ['accounting', 'hr_payroll', 'tax_ird', 'bank_slips'],
-  webhookUrl: 'https://api.lankaecon.lk/webhooks/erp-sync',
+  webhookUrl: 'https://api.econmatrix.lk/webhooks/erp-sync',
   lastSyncAt: new Date(Date.now() - 3600000 * 2).toISOString(),
-  systemName: 'LankaEcon Enterprise Core ERP v2.6',
+  systemName: 'Econ Matrix Enterprise Core ERP v2.6',
 };
 
 // CUSTOM OPERATIONAL EXPENSES & REVENUE ENTRIES STORE
 let customAccountingEntriesStore: CustomAccountingEntry[] = [];
 
-// PAYMENT GATEWAYS INTEGRATION CONFIG STORE
+// PAYMENT GATEWAYS INTEGRATION CONFIG STORE (loaded strictly from environment secrets)
 let paymentGatewayConfigStore: PaymentGatewayConfig = {
-  paypalEnabled: true,
-  paypalClientId: 'PAYPAL-LANKAECON-LIVE-881920',
+  paypalEnabled: Boolean(process.env.PAYPAL_CLIENT_ID),
+  paypalClientId: process.env.PAYPAL_CLIENT_ID || '',
   paypalMode: 'live',
-  stripeEnabled: true,
-  stripePublishableKey: 'pk_live_51LankaEconStripeKey99281',
+  stripeEnabled: Boolean(process.env.STRIPE_PUBLISHABLE_KEY),
+  stripePublishableKey: process.env.STRIPE_PUBLISHABLE_KEY || '',
   stripeMode: 'live',
-  payhereEnabled: true,
-  payhereMerchantId: 'MERCHANT-1029381-LK',
-  webhookUrl: 'https://lankaecon.lk/api/payments/gateway-webhook',
+  payhereEnabled: Boolean(process.env.PAYHERE_MERCHANT_ID),
+  payhereMerchantId: process.env.PAYHERE_MERCHANT_ID || '',
+  webhookUrl: 'https://www.econmatrix.lk/api/payments/gateway-webhook',
   autoIssueInvoice: true,
   autoPostToLedger: true,
 };
@@ -1096,13 +1162,343 @@ async function startServer() {
   const app = express();
   const PORT = 3000;
 
+  // Server hardening: hide framework fingerprint & trust reverse proxy headers (Cloudflare / Cloud Run)
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+
+  // Security Headers & Hardening Middleware (mounted first to cover static assets & API routes)
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    if (req.secure || req.get('x-forwarded-proto') === 'https') {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+    next();
+  });
+
   // High-performance response compression (gzip/deflate)
   app.use(compression({
     threshold: 1024,
   }));
 
-  app.use(express.json({ limit: '100mb' }));
-  app.use(express.urlencoded({ limit: '100mb', extended: true }));
+  // Tightened default JSON / URL-encoded body limits (binary image/video uploads use dedicated raw endpoints)
+  app.use(express.json({ limit: '15mb' }));
+  app.use(express.urlencoded({ limit: '15mb', extended: true }));
+
+  // =========================================================================
+  // REAL-TIME SECURITY TELEMETRY, RATE LIMITING & SESSION AUTHORIZATION
+  // =========================================================================
+  const securityMetrics = {
+    blockedUnauthorized: 0,
+    rateLimited: 0,
+    blockedTraversalOrSsrf: 0,
+    startedAt: new Date().toISOString(),
+  };
+
+  interface StaffSessionRecord {
+    token: string;
+    employeeId: string;
+    email: string;
+    role: 'owner' | 'editor' | 'analyst';
+    fullName: string;
+    expiresAt: number;
+  }
+
+  const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
+  const activeStaffSessions = new Map<string, StaffSessionRecord>();
+  const STAFF_COOKIE_NAME = 'em_staff_session';
+
+  function getEnvOwnerEmail(): string {
+    return (process.env.ADMIN_OWNER_EMAIL || 'owner@econmatrix.lk').trim().toLowerCase();
+  }
+
+  function hasEnvOwnerPassword(): boolean {
+    return Boolean(process.env.ADMIN_OWNER_PASSWORD && process.env.ADMIN_OWNER_PASSWORD.trim().length >= 8);
+  }
+
+  function isOwnerConfigured(): boolean {
+    if (hasEnvOwnerPassword()) return true;
+    return employeesStore.some((e) => e.role === 'owner' && e.status === 'authorized' && Boolean(e.password?.startsWith('scrypt$')));
+  }
+
+  function issueStaffSession(req: express.Request, res: express.Response, emp: EmployeeRecord): string {
+    const token = crypto.randomBytes(32).toString('hex');
+    activeStaffSessions.set(token, {
+      token,
+      employeeId: emp.id,
+      email: emp.email,
+      role: emp.role,
+      fullName: emp.fullName,
+      expiresAt: Date.now() + SESSION_TTL_MS,
+    });
+
+    const isHttps = req.secure || req.get('x-forwarded-proto') === 'https';
+    const cookieParts = [
+      `${STAFF_COOKIE_NAME}=${token}`,
+      'Path=/',
+      'HttpOnly',
+      `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
+      isHttps ? 'SameSite=None' : 'SameSite=Lax',
+    ];
+    if (isHttps) {
+      cookieParts.push('Secure');
+      cookieParts.push('Partitioned');
+    }
+    res.setHeader('Set-Cookie', cookieParts.join('; '));
+    return token;
+  }
+
+  function parseCookieToken(req: express.Request): string | null {
+    const raw = req.headers.cookie;
+    if (!raw) return null;
+    for (const segment of raw.split(';')) {
+      const idx = segment.indexOf('=');
+      if (idx === -1) continue;
+      const key = segment.slice(0, idx).trim();
+      if (key === STAFF_COOKIE_NAME) {
+        return segment.slice(idx + 1).trim() || null;
+      }
+    }
+    return null;
+  }
+
+  function extractBearerToken(req: express.Request): string | null {
+    const authHeader = req.headers.authorization;
+    if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+      const token = authHeader.slice(7).trim();
+      if (token.length >= 32) return token;
+    }
+    return null;
+  }
+
+  function isSameOriginCookieRequest(req: express.Request): boolean {
+    if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
+      return true;
+    }
+    const secFetchSite = (req.get('sec-fetch-site') || '').toLowerCase();
+    if (secFetchSite === 'cross-site') {
+      return false;
+    }
+    const host = (req.get('x-forwarded-host') || req.get('host') || '').toLowerCase();
+    const origin = req.get('origin');
+    if (origin) {
+      try {
+        const parsedOrigin = new URL(origin);
+        return parsedOrigin.host.toLowerCase() === host;
+      } catch {
+        return false;
+      }
+    }
+    const referer = req.get('referer');
+    if (referer) {
+      try {
+        const parsedRef = new URL(referer);
+        return parsedRef.host.toLowerCase() === host;
+      } catch {
+        return false;
+      }
+    }
+    return secFetchSite === 'same-origin' || secFetchSite === 'none';
+  }
+
+  function resolveAuthenticatedStaff(req: express.Request): StaffSessionRecord | null {
+    let token = extractBearerToken(req);
+    if (!token) {
+      const cookieToken = parseCookieToken(req);
+      if (cookieToken && isSameOriginCookieRequest(req)) {
+        token = cookieToken;
+      }
+    }
+    if (!token) return null;
+
+    const session = activeStaffSessions.get(token);
+    if (!session) return null;
+    if (Date.now() > session.expiresAt) {
+      activeStaffSessions.delete(token);
+      return null;
+    }
+
+    // Verify employee still exists & remains authorized (except env-only owner sessions)
+    if (session.employeeId !== 'emp-env-owner') {
+      const current = employeesStore.find((e) => e.id === session.employeeId);
+      if (!current || current.status !== 'authorized') {
+        activeStaffSessions.delete(token);
+        return null;
+      }
+      session.role = current.role;
+    }
+    return session;
+  }
+
+  function revokeSessionsForEmployee(employeeId: string): void {
+    for (const [token, sess] of activeStaffSessions.entries()) {
+      if (sess.employeeId === employeeId) {
+        activeStaffSessions.delete(token);
+      }
+    }
+  }
+
+  // Sliding-window in-memory rate limiter
+  function createRateLimiter(windowMs: number, maxRequests: number, label: string): express.RequestHandler {
+    const buckets = new Map<string, number[]>();
+    return (req, res, next) => {
+      const ip = (req.ip || req.socket.remoteAddress || 'unknown').replace(/^::ffff:/, '');
+      const now = Date.now();
+      const cutoff = now - windowMs;
+      const timestamps = (buckets.get(ip) || []).filter((ts) => ts > cutoff);
+      if (timestamps.length >= maxRequests) {
+        securityMetrics.rateLimited += 1;
+        res.setHeader('Retry-After', String(Math.ceil(windowMs / 1000)));
+        return res.status(429).json({
+          success: false,
+          message: `Too many requests to ${label}. Please wait a moment and try again.`,
+        });
+      }
+      timestamps.push(now);
+      buckets.set(ip, timestamps);
+      if (buckets.size > 5000) {
+        // Periodic lightweight cleanup to bound memory
+        for (const [key, list] of buckets.entries()) {
+          if (list.length === 0 || list[list.length - 1] <= cutoff) {
+            buckets.delete(key);
+          }
+        }
+      }
+      next();
+    };
+  }
+
+  const authRateLimiter = createRateLimiter(15 * 60 * 1000, 15, 'authentication');
+  const publicWriteRateLimiter = createRateLimiter(10 * 60 * 1000, 45, 'submissions');
+  const generalApiRateLimiter = createRateLimiter(60 * 1000, 350, 'API');
+
+  app.use('/api', generalApiRateLimiter);
+  app.use(['/api/employee/login', '/api/employee/register', '/api/employee/bootstrap-owner'], authRateLimiter);
+  app.use([
+    '/api/contact',
+    '/api/newsletter',
+    '/api/subscriptions/subscribe',
+    '/api/ads/apply-intent',
+    '/api/publishing/submit-sample',
+    '/api/lanka-ink/orders/create',
+    '/api/ai/story-summary',
+    '/api/ai/summarize',
+    '/api/ai/tts',
+    '/api/ai/econ-tutor',
+    '/api/translate-article',
+  ], publicWriteRateLimiter);
+
+  // Centralized RBAC Access Control Middleware for all /api/* endpoints
+  const DOWNLOAD_GET_COOKIE_PATHS = new Set([
+    '/download-update',
+    '/erp/accounting/download-manual-pdf',
+    '/erp/hr/bank-slips-export',
+  ]);
+
+  function getRequiredAccessLevel(method: string, apiSubPath: string): 'public' | 'staff' | 'owner' {
+    // 1. Strictly Owner-Only Endpoints (ERP, payroll, accounting, payment gateways, employee roster, code export)
+    if (
+      apiSubPath === '/download-update' ||
+      apiSubPath === '/employee/list' ||
+      apiSubPath === '/employee/authorize' ||
+      apiSubPath === '/employee/add-direct' ||
+      (method === 'DELETE' && apiSubPath.startsWith('/employee/')) ||
+      apiSubPath.startsWith('/erp/') ||
+      apiSubPath === '/payments/gateway-config' ||
+      apiSubPath === '/payments/paypal/webhook' ||
+      apiSubPath === '/payments/stripe/webhook'
+    ) {
+      return 'owner';
+    }
+
+    // 2. Authorized Staff Endpoints (Newsroom CMS, media uploads, ad desk, academy/ink admin, subscriber/PII lists)
+    if (
+      apiSubPath.startsWith('/admin/') ||
+      apiSubPath === '/treasury/auction/sync' ||
+      apiSubPath === '/cbsl/monthly-tracker/update' ||
+      apiSubPath === '/cbsl/sync-bellwether' ||
+      apiSubPath === '/contact/messages' ||
+      apiSubPath === '/subscriptions/list' ||
+      (method === 'DELETE' && apiSubPath.startsWith('/subscriptions/')) ||
+      apiSubPath === '/notifications/subscriber-alerts/logs' ||
+      apiSubPath === '/notifications/subscriber-alerts/test-send' ||
+      apiSubPath === '/ads/all' ||
+      apiSubPath === '/ads/emails' ||
+      apiSubPath === '/ads/staff-approve' ||
+      apiSubPath === '/ads/staff-reject' ||
+      apiSubPath === '/ads/publish-live' ||
+      apiSubPath === '/ads/republish' ||
+      apiSubPath === '/ads/reassign-slot' ||
+      apiSubPath === '/ads/create' ||
+      apiSubPath === '/ads/toggle-format' ||
+      apiSubPath === '/ads/update' ||
+      apiSubPath === '/ads/delete' ||
+      (method === 'DELETE' && apiSubPath.startsWith('/ads/')) ||
+      apiSubPath === '/econ-media/publish' ||
+      ((method === 'PUT' || method === 'DELETE') && apiSubPath.startsWith('/econ-media/')) ||
+      apiSubPath === '/econ-books/publish' ||
+      ((method === 'PUT' || method === 'PATCH' || method === 'DELETE') && apiSubPath.startsWith('/econ-books/')) ||
+      (method === 'POST' && /^\/econ-books\/[^/]+\/cover$/.test(apiSubPath)) ||
+      apiSubPath === '/econ-articles/publish' ||
+      ((method === 'PUT' || method === 'DELETE') && apiSubPath.startsWith('/econ-articles/')) ||
+      apiSubPath === '/econ-courses/create' ||
+      ((method === 'PUT' || method === 'DELETE') && apiSubPath.startsWith('/econ-courses/')) ||
+      ((method === 'PUT' || method === 'DELETE') && apiSubPath.startsWith('/econ-writers/')) ||
+      (method === 'GET' && apiSubPath === '/lanka-ink/orders') ||
+      (method === 'DELETE' && apiSubPath.startsWith('/lanka-ink/')) ||
+      (method !== 'GET' && apiSubPath.startsWith('/media')) ||
+      apiSubPath === '/articles/upload-inline-image' ||
+      apiSubPath === '/articles/upload-side-by-side' ||
+      /^\/articles\/[^/]+\/insert-(inline-image|side-by-side)$/.test(apiSubPath) ||
+      apiSubPath === '/tuition/receipts' ||
+      apiSubPath === '/publishing/submissions' ||
+      apiSubPath === '/publishing/approve-sample' ||
+      apiSubPath === '/publishing/reject-sample' ||
+      apiSubPath === '/publishing/remit-payout' ||
+      apiSubPath === '/publishing/payouts' ||
+      (method === 'DELETE' && apiSubPath.startsWith('/publishing/submissions/')) ||
+      apiSubPath === '/security/status' ||
+      apiSubPath === '/analytics/dashboard' ||
+      apiSubPath === '/analytics/daily-report' ||
+      apiSubPath === '/instagram/upload-story' ||
+      apiSubPath === '/instagram/make-summary-and-upload' ||
+      apiSubPath === '/ai/financial-analyst-chat' ||
+      apiSubPath === '/employee/me'
+    ) {
+      return 'staff';
+    }
+
+    return 'public';
+  }
+
+  app.use('/api', (req, res, next) => {
+    const level = getRequiredAccessLevel(req.method.toUpperCase(), req.path);
+    if (level === 'public') return next();
+
+    const session = resolveAuthenticatedStaff(req);
+    if (!session) {
+      securityMetrics.blockedUnauthorized += 1;
+      return res.status(401).json({
+        success: false,
+        error: 'Authentication required. Please sign in through the Staff Portal.',
+        message: 'Authentication required. Please sign in through the Staff Portal.',
+      });
+    }
+
+    if (level === 'owner' && session.role !== 'owner') {
+      securityMetrics.blockedUnauthorized += 1;
+      return res.status(403).json({
+        success: false,
+        error: 'Owner authorization required for this administrative operation.',
+        message: 'Owner authorization required for this administrative operation.',
+      });
+    }
+
+    (req as any).staffSession = session;
+    next();
+  });
 
   // Static serving for local media uploads from computer (persistent across deployments)
   if (!fs.existsSync(UPLOADS_DIR)) {
@@ -1112,16 +1508,41 @@ async function startServer() {
       console.warn('Could not initialize uploads directory:', e);
     }
   }
-  app.use('/uploads', express.static(UPLOADS_DIR, { maxAge: '7d', etag: true }));
-  app.use(express.static(path.join(process.cwd(), 'public'), { maxAge: '7d', etag: true }));
-  app.get('/uploads/:fileName', (req, res, next) => {
-    const fileName = req.params.fileName;
-    const filePath = path.join(UPLOADS_DIR, fileName);
+  const RESOLVED_UPLOADS_ROOT = path.resolve(UPLOADS_DIR);
+  // Sandbox any SVG served from /uploads so uploaded SVGs can never execute inline script
+  app.use('/uploads', (req, res, next) => {
+    if (req.path.toLowerCase().endsWith('.svg')) {
+      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+    }
+    next();
+  });
+  app.use('/uploads', express.static(UPLOADS_DIR, { maxAge: '7d', etag: true, dotfiles: 'deny' }));
+  app.use(express.static(path.join(process.cwd(), 'public'), { maxAge: '7d', etag: true, dotfiles: 'deny' }));
+  app.get('/uploads/:fileName', (req, res) => {
+    const rawName = String(req.params.fileName || '');
+    // Reject any path traversal attempts or invalid path characters
+    if (
+      !rawName ||
+      rawName.includes('..') ||
+      rawName.includes('/') ||
+      rawName.includes('\\') ||
+      rawName.includes('\0')
+    ) {
+      securityMetrics.blockedTraversalOrSsrf += 1;
+      return res.status(400).json({ success: false, error: 'Invalid upload file name.' });
+    }
+    const fileName = path.basename(rawName);
+    const filePath = path.resolve(RESOLVED_UPLOADS_ROOT, fileName);
+    if (!filePath.startsWith(RESOLVED_UPLOADS_ROOT + path.sep)) {
+      securityMetrics.blockedTraversalOrSsrf += 1;
+      return res.status(400).json({ success: false, error: 'Invalid upload path.' });
+    }
     if (fs.existsSync(filePath)) {
       return res.sendFile(filePath);
     }
     // Check if asset exists in backend database mediaStore with data_url
-    const asset = mediaStore.find((m) => m.url === `/uploads/${fileName}` || (m.url && m.url.endsWith(fileName)));
+    const asset = mediaStore.find((m) => m.url === `/uploads/${fileName}` || (m.url && path.basename(m.url) === fileName));
     if (asset && asset.data_url) {
       try {
         const matches = asset.data_url.match(/^data:([a-zA-Z0-9]+\/[a-zA-Z0-9-.+]+);base64,(.*)$/);
@@ -1133,7 +1554,7 @@ async function startServer() {
         fs.writeFileSync(filePath, buffer);
         res.setHeader('Content-Type', mimeType);
         return res.send(buffer);
-      } catch (err) {
+      } catch {
         // Fall through to fallback
       }
     }
@@ -1142,7 +1563,7 @@ async function startServer() {
       INITIAL_ARTICLES.find((a) => (a.featured_image_url || '').includes(fileName));
     if (linkedArticle && linkedArticle.inline_images && linkedArticle.inline_images.length > 0) {
       const inlineUrl = linkedArticle.inline_images[0].url || linkedArticle.inline_images[0].image1?.url;
-      if (inlineUrl && inlineUrl.startsWith('http')) {
+      if (inlineUrl && isSafePublicHttpUrl(inlineUrl)) {
         res.setHeader('Cache-Control', 'public, max-age=86400');
         return res.redirect(302, inlineUrl);
       }
@@ -1156,22 +1577,12 @@ async function startServer() {
     return res.redirect(302, 'https://images.unsplash.com/photo-1590283603385-17ffb3a7f29f?auto=format&fit=crop&w=1200&q=80');
   });
 
-  // Security Headers & Hardening Middleware
-  app.use((req, res, next) => {
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
-    res.setHeader('X-XSS-Protection', '1; mode=block');
-    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-    next();
-  });
-
   // Health check
   app.get('/api/health', (req, res) => {
     res.json({ status: 'ok', time: new Date().toISOString(), security: 'active' });
   });
 
-  // Project update package download
+  // Project update package download (protected: owner-only via RBAC middleware)
   app.get('/api/download-update', (req, res) => {
     const zipPath = path.join(process.cwd(), 'econmatrix-latest-update.zip');
     if (fs.existsSync(zipPath)) {
@@ -1181,7 +1592,66 @@ async function startServer() {
     }
   });
 
-  // EMPLOYEE AUTH & AUTHORIZATION SYSTEM APIs
+  // =========================================================================
+  // HARDENED EMPLOYEE AUTH, FIRST-RUN OWNER BOOTSTRAP & SESSION APIs
+  // =========================================================================
+  app.get('/api/employee/setup-status', (req, res) => {
+    res.json({
+      success: true,
+      ownerConfigured: isOwnerConfigured(),
+      envManaged: hasEnvOwnerPassword(),
+      suggestedOwnerEmail: getEnvOwnerEmail(),
+    });
+  });
+
+  // One-time atomic first-run Owner Setup (permanently locked once an owner is configured)
+  app.post('/api/employee/bootstrap-owner', (req, res) => {
+    if (isOwnerConfigured()) {
+      return res.status(409).json({
+        success: false,
+        message: 'An Owner account is already configured. Please sign in with your existing Owner credentials.',
+      });
+    }
+
+    const { fullName, email, password } = req.body || {};
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanName = String(fullName || 'Company Owner & Publisher').trim();
+    const rawPassword = String(password || '');
+
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return res.status(400).json({ success: false, message: 'Please enter a valid Owner email address.' });
+    }
+    if (rawPassword.length < 8) {
+      return res.status(400).json({ success: false, message: 'Owner password must be at least 8 characters long.' });
+    }
+
+    const ownerRecord: EmployeeRecord = {
+      id: `emp-owner-${Date.now()}`,
+      fullName: cleanName,
+      email: cleanEmail,
+      password: hashPassword(rawPassword),
+      role: 'owner',
+      department: 'Executive Board & Publishing',
+      employeeIdNumber: 'EM-OWNER-001',
+      status: 'authorized',
+      registeredAt: new Date().toISOString(),
+      accessibleSites: ['lanka_econ', 'econ_academy', 'lanka_ink'],
+    };
+
+    employeesStore.push(ownerRecord);
+    saveStoresToDisk();
+
+    const token = issueStaffSession(req, res, ownerRecord);
+    const { password: _, ...safeOwner } = ownerRecord;
+    return res.status(201).json({
+      success: true,
+      message: 'Owner account claimed and secured with encrypted credentials.',
+      token,
+      employee: safeOwner,
+    });
+  });
+
+  // Public employee onboarding request: ALWAYS least-privilege (editor + pending owner approval)
   app.post('/api/employee/register', (req, res) => {
     const {
       fullName,
@@ -1189,8 +1659,6 @@ async function startServer() {
       password,
       department,
       employeeIdNumber,
-      isOwnerRequested,
-      ownerKey,
       requestedSites,
       age,
       nicNumber,
@@ -1199,72 +1667,52 @@ async function startServer() {
       accountNumber,
       branchName,
       bankDetails,
-    } = req.body;
+    } = req.body || {};
 
     if (!fullName || !email || !password) {
       res.status(400).json({ success: false, message: 'Full name, email, and security password are required.' });
       return;
     }
 
-    const cleanEmail = email.trim().toLowerCase();
+    const cleanEmail = String(email).trim().toLowerCase();
+    const rawPassword = String(password);
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      res.status(400).json({ success: false, message: 'Please provide a valid email address.' });
+      return;
+    }
+    if (rawPassword.length < 8) {
+      res.status(400).json({ success: false, message: 'Security password must be at least 8 characters long.' });
+      return;
+    }
+
+    // Never allow overwriting or hijacking an existing account
     const existingIndex = employeesStore.findIndex((e) => e.email.toLowerCase() === cleanEmail);
+    if (existingIndex >= 0 || (hasEnvOwnerPassword() && cleanEmail === getEnvOwnerEmail())) {
+      res.status(409).json({ success: false, message: 'An account with this corporate email already exists.' });
+      return;
+    }
 
-    const isOwnerReg = isOwnerRequested ||
-      cleanEmail.includes('owner') ||
-      cleanEmail.includes('ranuld') ||
-      cleanEmail === 'ranulddd@gmail.com' ||
-      department === 'Executive Board & Company Owner' ||
-      ownerKey === 'LANKAECON-OWNER-2026';
-
-    const defaultSites: ('lanka_econ' | 'econ_academy' | 'lanka_ink')[] = Array.isArray(requestedSites) && requestedSites.length > 0
-      ? requestedSites
-      : ['lanka_econ', 'econ_academy', 'lanka_ink'];
+    const allowedSiteSet = new Set(['lanka_econ', 'econ_academy', 'lanka_ink']);
+    const defaultSites = Array.isArray(requestedSites)
+      ? (requestedSites.filter((s: string) => allowedSiteSet.has(s)) as ('lanka_econ' | 'econ_academy' | 'lanka_ink')[])
+      : [];
+    const finalSites: ('lanka_econ' | 'econ_academy' | 'lanka_ink')[] =
+      defaultSites.length > 0 ? defaultSites : ['lanka_econ'];
 
     const parsedBankDetails = bankDetails || (bankName && accountNumber ? { bankName, accountNumber, branchName: branchName || 'Main Branch' } : undefined);
 
-    if (existingIndex >= 0) {
-      if (isOwnerReg) {
-        employeesStore[existingIndex] = {
-          ...employeesStore[existingIndex],
-          fullName: fullName || employeesStore[existingIndex].fullName,
-          password: password,
-          role: 'owner',
-          status: 'authorized',
-          department: department || 'Executive Board & Publishing',
-          accessibleSites: ['lanka_econ', 'econ_academy', 'lanka_ink'],
-          age: age ? Number(age) : employeesStore[existingIndex].age,
-          nicNumber: nicNumber || employeesStore[existingIndex].nicNumber,
-          tinNumber: tinNumber || employeesStore[existingIndex].tinNumber,
-          bankDetails: parsedBankDetails || employeesStore[existingIndex].bankDetails,
-        };
-
-        const updated = employeesStore[existingIndex];
-        const { password: _, ...safeUpdated } = updated;
-        res.json({
-          success: true,
-          message: 'Company Owner account updated and authorized with your chosen credentials!',
-          employee: safeUpdated,
-        });
-        return;
-      } else {
-        res.status(400).json({ success: false, message: 'An account with this corporate email already exists.' });
-        return;
-      }
-    }
-
-    const autoApprove = isOwnerReg || employeesStore.length === 0;
-
     const newEmp: EmployeeRecord = {
-      id: `emp-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      fullName,
+      id: `emp-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      fullName: String(fullName).trim(),
       email: cleanEmail,
-      password,
-      role: autoApprove ? 'owner' : 'editor',
-      department: department || (autoApprove ? 'Executive Board & Publishing' : 'Editorial & Research Desk'),
-      employeeIdNumber: employeeIdNumber || (autoApprove ? 'LK-OWNER-001' : `LK-STAFF-${Math.floor(100 + Math.random() * 900)}`),
-      status: autoApprove ? 'authorized' : 'pending',
+      password: hashPassword(rawPassword),
+      role: 'editor',
+      department: String(department || 'Editorial & Research Desk').trim(),
+      employeeIdNumber: employeeIdNumber ? String(employeeIdNumber).trim() : `EM-STAFF-${Math.floor(100 + Math.random() * 900)}`,
+      status: 'pending',
       registeredAt: new Date().toISOString(),
-      accessibleSites: autoApprove ? ['lanka_econ', 'econ_academy', 'lanka_ink'] : defaultSites,
+      accessibleSites: finalSites,
       age: age ? Number(age) : undefined,
       nicNumber: nicNumber ? String(nicNumber).trim() : undefined,
       tinNumber: tinNumber ? String(tinNumber).trim() : undefined,
@@ -1272,31 +1720,104 @@ async function startServer() {
     };
 
     employeesStore.push(newEmp);
+    saveStoresToDisk();
 
     const { password: _, ...safeNewEmp } = newEmp;
-
-    res.json({
+    res.status(201).json({
       success: true,
-      message: autoApprove
-        ? 'Company Owner account registered and authorized with your chosen email and password!'
-        : 'Employee registration submitted successfully with full onboarding records. Pending Company Owner authorization.',
+      message: 'Employee registration submitted successfully. Access remains pending until explicitly approved by the Company Owner.',
       employee: safeNewEmp,
     });
   });
 
+  // Owner-only direct staff creation with explicit owner-chosen password
+  app.post('/api/employee/add-direct', (req, res) => {
+    const { fullName, email, password, department, role, accessibleSites } = req.body || {};
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const rawPassword = String(password || '');
+
+    if (!fullName || !cleanEmail || rawPassword.length < 8) {
+      return res.status(400).json({
+        success: false,
+        message: 'Full name, valid corporate email, and a password of at least 8 characters are required.',
+      });
+    }
+
+    if (employeesStore.some((e) => e.email.toLowerCase() === cleanEmail)) {
+      return res.status(409).json({ success: false, message: 'An employee with this corporate email already exists.' });
+    }
+
+    const safeRole: 'editor' | 'analyst' = role === 'analyst' ? 'analyst' : 'editor';
+    const allowedSiteSet = new Set(['lanka_econ', 'econ_academy', 'lanka_ink']);
+    const sites = Array.isArray(accessibleSites)
+      ? (accessibleSites.filter((s: string) => allowedSiteSet.has(s)) as ('lanka_econ' | 'econ_academy' | 'lanka_ink')[])
+      : (['lanka_econ'] as ('lanka_econ' | 'econ_academy' | 'lanka_ink')[]);
+
+    const created: EmployeeRecord = {
+      id: `emp-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      fullName: String(fullName).trim(),
+      email: cleanEmail,
+      password: hashPassword(rawPassword),
+      role: safeRole,
+      department: String(department || 'Newsroom Editorial Desk').trim(),
+      employeeIdNumber: `EM-STAFF-${Math.floor(100 + Math.random() * 900)}`,
+      status: 'authorized',
+      registeredAt: new Date().toISOString(),
+      accessibleSites: sites.length > 0 ? sites : ['lanka_econ'],
+    };
+
+    employeesStore.push(created);
+    saveStoresToDisk();
+
+    const { password: _, ...safeCreated } = created;
+    const safeList = employeesStore.map(({ password: _p, ...rest }) => rest);
+    return res.status(201).json({
+      success: true,
+      message: 'Employee created and authorized.',
+      employee: safeCreated,
+      employees: safeList,
+    });
+  });
+
   app.post('/api/employee/login', (req, res) => {
-    const { email, password } = req.body;
+    const { email, password } = req.body || {};
 
     if (!email || !password) {
       res.status(400).json({ success: false, message: 'Email and password are required.' });
       return;
     }
 
-    const cleanEmail = email.trim().toLowerCase();
-    const emp = employeesStore.find((e) => e.email.toLowerCase() === cleanEmail && e.password === password);
+    const cleanEmail = String(email).trim().toLowerCase();
+    const rawPassword = String(password);
 
-    if (!emp) {
-      res.status(401).json({ success: false, message: 'Invalid employee corporate email or security key.' });
+    // 1. Environment-configured Owner credentials take precedence when ADMIN_OWNER_PASSWORD is set
+    if (hasEnvOwnerPassword() && cleanEmail === getEnvOwnerEmail()) {
+      if (safeTimingCompare(rawPassword, process.env.ADMIN_OWNER_PASSWORD!.trim())) {
+        const existingOwner = employeesStore.find((e) => e.email.toLowerCase() === cleanEmail && e.role === 'owner');
+        const ownerProfile: EmployeeRecord = existingOwner || {
+          id: 'emp-env-owner',
+          fullName: 'Company Owner & Publisher',
+          email: cleanEmail,
+          role: 'owner',
+          department: 'Executive Board & Publishing',
+          employeeIdNumber: 'EM-OWNER-001',
+          status: 'authorized',
+          registeredAt: new Date().toISOString(),
+          accessibleSites: ['lanka_econ', 'econ_academy', 'lanka_ink'],
+        };
+        const token = issueStaffSession(req, res, ownerProfile);
+        const { password: _, ...safeOwner } = ownerProfile;
+        return res.json({ success: true, token, employee: safeOwner });
+      }
+      securityMetrics.blockedUnauthorized += 1;
+      return res.status(401).json({ success: false, message: 'Invalid corporate email or security password.' });
+    }
+
+    // 2. Database staff/owner verification via scrypt + timingSafeEqual
+    const emp = employeesStore.find((e) => e.email.toLowerCase() === cleanEmail);
+    if (!emp || !verifyPassword(rawPassword, emp.password)) {
+      securityMetrics.blockedUnauthorized += 1;
+      res.status(401).json({ success: false, message: 'Invalid corporate email or security password.' });
       return;
     }
 
@@ -1316,22 +1837,53 @@ async function startServer() {
       return;
     }
 
+    const token = issueStaffSession(req, res, emp);
     const { password: _, ...safeEmp } = emp;
 
     res.json({
       success: true,
-      token: `LANKAECON-EMP-TOKEN-${Date.now()}`,
+      token,
       employee: safeEmp,
     });
   });
 
+  app.post('/api/employee/logout', (req, res) => {
+    const bearer = extractBearerToken(req);
+    const cookieTok = parseCookieToken(req);
+    if (bearer) activeStaffSessions.delete(bearer);
+    if (cookieTok) activeStaffSessions.delete(cookieTok);
+    res.setHeader('Set-Cookie', `${STAFF_COOKIE_NAME}=; Path=/; HttpOnly; Max-Age=0`);
+    res.json({ success: true, message: 'Signed out cleanly.' });
+  });
+
+  app.get('/api/employee/me', (req, res) => {
+    const session = (req as any).staffSession as StaffSessionRecord;
+    const emp = employeesStore.find((e) => e.id === session.employeeId);
+    if (emp) {
+      const { password: _, ...safeEmp } = emp;
+      return res.json({ success: true, employee: safeEmp });
+    }
+    return res.json({
+      success: true,
+      employee: {
+        id: session.employeeId,
+        fullName: session.fullName,
+        email: session.email,
+        role: session.role,
+        department: 'Executive Board & Publishing',
+        status: 'authorized',
+        accessibleSites: ['lanka_econ', 'econ_academy', 'lanka_ink'],
+      },
+    });
+  });
+
   app.get('/api/employee/list', (req, res) => {
-    const safeList = employeesStore.map(({ password, ...rest }) => rest);
+    const safeList = employeesStore.map(({ password: _p, ...rest }) => rest);
     res.json({ success: true, employees: safeList });
   });
 
   app.post('/api/employee/authorize', (req, res) => {
-    const { employeeId, status, role, accessibleSites } = req.body;
+    const { employeeId, status, role, accessibleSites } = req.body || {};
 
     const emp = employeesStore.find((e) => e.id === employeeId);
     if (!emp) {
@@ -1341,6 +1893,9 @@ async function startServer() {
 
     if (status && ['authorized', 'pending', 'revoked'].includes(status)) {
       emp.status = status;
+      if (status !== 'authorized') {
+        revokeSessionsForEmployee(emp.id);
+      }
     }
 
     if (role && ['owner', 'editor', 'analyst'].includes(role)) {
@@ -1351,20 +1906,30 @@ async function startServer() {
       emp.accessibleSites = accessibleSites;
     }
 
-    const safeList = employeesStore.map(({ password, ...rest }) => rest);
+    saveStoresToDisk();
+    const safeList = employeesStore.map(({ password: _p, ...rest }) => rest);
     res.json({ success: true, message: 'Employee authorization updated successfully.', employees: safeList });
   });
 
   app.delete('/api/employee/:id', (req, res) => {
     const { id } = req.params;
-    const initialCount = employeesStore.length;
-    employeesStore = employeesStore.filter((e) => e.id !== id);
-    if (employeesStore.length < initialCount) {
-      const safeList = employeesStore.map(({ password, ...rest }) => rest);
-      res.json({ success: true, message: 'Employee removed from corporate roster.', employees: safeList });
-    } else {
+    const target = employeesStore.find((e) => e.id === id);
+    if (!target) {
       res.status(404).json({ success: false, message: 'Employee not found.' });
+      return;
     }
+    // Prevent locking out the last remaining owner account
+    const authorizedOwners = employeesStore.filter((e) => e.role === 'owner' && e.status === 'authorized');
+    if (target.role === 'owner' && authorizedOwners.length <= 1 && !hasEnvOwnerPassword()) {
+      res.status(400).json({ success: false, message: 'Cannot delete the sole active Owner account.' });
+      return;
+    }
+
+    employeesStore = employeesStore.filter((e) => e.id !== id);
+    revokeSessionsForEmployee(id);
+    saveStoresToDisk();
+    const safeList = employeesStore.map(({ password: _p, ...rest }) => rest);
+    res.json({ success: true, message: 'Employee removed from corporate roster.', employees: safeList });
   });
 
   // -------------------------------------------------------------
@@ -5094,17 +5659,7 @@ Return strictly a JSON object with this exact structure:
     res.json({ success: true, message: 'Subscription record removed and accounting financials adjusted.' });
   });
 
-  app.delete('/api/admin/posts/:id', (req, res) => {
-    const { id } = req.params;
-    articlesStore = articlesStore.filter((a) => String(a.article_id) !== String(id));
-    res.json({ success: true, message: 'Story deleted from newsroom database.' });
-  });
-
-  app.delete('/api/employee/:id', (req, res) => {
-    const { id } = req.params;
-    employeesStore = employeesStore.filter((e) => String(e.id) !== String(id));
-    res.json({ success: true, message: 'Employee removed from roster.' });
-  });
+  // Note: DELETE /api/admin/posts/:id and DELETE /api/employee/:id are handled by the hardened primary routes above.
 
   // ==========================================
   // IMAGE DATABASE & MEDIA ASSETS APIs
@@ -6437,17 +6992,20 @@ Return strictly a JSON object with this exact structure:
     res.json({ success: true, count: payoutRecordsStore.length, payouts: payoutRecordsStore });
   });
 
-  // 9. Platform Security Telemetry Status Endpoint
+  // 9. Platform Security Telemetry Status Endpoint (staff-only)
   app.get('/api/security/status', (req, res) => {
     res.json({
       success: true,
-      firewallStatus: 'ACTIVE_GUARD_PROTECTED',
-      sslHandshake: 'TLS_1_3_256_BIT_AES',
-      hmacSignatureValidation: 'ENABLED_HMAC_SHA256',
-      antiSqlInjection: 'PARAMETIZED_SANITY_PASS',
-      antiXSS: 'ACTIVE_STRICT_DOM_ESCAPE',
-      ddosMitigation: 'RATE_LIMIT_600_REQ_PER_MIN',
-      blockedAttacksCount24h: 18,
+      firewallStatus: 'ACTIVE_RBAC_AND_RATE_LIMIT_GUARD',
+      sslHandshake: 'HTTPS_HSTS_ENFORCED',
+      hmacSignatureValidation: 'SCRYPT_HASHED_AND_256BIT_SESSIONS',
+      antiSqlInjection: 'PATH_CONFINEMENT_AND_SSRF_BLOCKED',
+      antiXSS: 'DOMPURIFY_AND_SAFE_URL_SCHEME_GUARD',
+      ddosMitigation: 'SLIDING_WINDOW_RATE_LIMITER_ACTIVE',
+      blockedAttacksCount24h:
+        securityMetrics.blockedUnauthorized +
+        securityMetrics.rateLimited +
+        securityMetrics.blockedTraversalOrSsrf,
       lastAuditTimestamp: new Date().toISOString(),
     });
   });
@@ -8651,11 +9209,11 @@ FORMAT YOUR RESPONSE IN JSON STRICTLY:
         }
       }
 
-      // 2. Local uploads path
+      // 2. Local uploads path (confined strictly inside RESOLVED_UPLOADS_ROOT)
       if (img.startsWith('/uploads/')) {
         const fileName = path.basename(img);
-        const filePath = path.join(UPLOADS_DIR, fileName);
-        if (fs.existsSync(filePath)) {
+        const filePath = path.resolve(RESOLVED_UPLOADS_ROOT, fileName);
+        if (filePath.startsWith(RESOLVED_UPLOADS_ROOT + path.sep) && fs.existsSync(filePath)) {
           const ext = path.extname(fileName).toLowerCase();
           const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
           res.setHeader('Content-Type', mime);
@@ -8664,7 +9222,14 @@ FORMAT YOUR RESPONSE IN JSON STRICTLY:
         img = getCategoryEditorialFallbackImage(article?.primary_category);
       }
 
-      // 3. Remote URL: fetch and buffer with HTTP 200 OK (WhatsApp scraper does NOT accept 302 redirects)
+      // 3. Remote URL: fetch and buffer with HTTP 200 OK (strict SSRF protection + image content-type check)
+      if (img.startsWith('http://') || img.startsWith('https://')) {
+        if (!isSafePublicHttpUrl(img)) {
+          securityMetrics.blockedTraversalOrSsrf += 1;
+          img = getCategoryEditorialFallbackImage(article?.primary_category);
+        }
+      }
+
       if (img.startsWith('http://') || img.startsWith('https://')) {
         const cached = ogImageBinaryCache.get(img);
         if (cached && Date.now() < cached.expiry) {
@@ -8676,20 +9241,25 @@ FORMAT YOUR RESPONSE IN JSON STRICTLY:
         try {
           const remoteRes = await fetch(img, {
             headers: {
-              'User-Agent': 'Mozilla/5.0 (compatible; LankaEcon-OpenGraph/1.0; +https://ais-dev-dhktrs3fzxd26b6vtickgs-381884245174.asia-east1.run.app)',
+              'User-Agent': 'Mozilla/5.0 (compatible; EconMatrix-OpenGraph/1.0)',
               'Accept': 'image/jpeg,image/png,image/webp,image/*;q=0.8',
             },
+            redirect: 'manual',
             signal: AbortSignal.timeout(5000),
           });
 
           if (remoteRes.ok) {
-            const arrayBuf = await remoteRes.arrayBuffer();
-            const buffer = Buffer.from(arrayBuf);
-            const contentType = remoteRes.headers.get('content-type') || 'image/jpeg';
-            ogImageBinaryCache.set(img, { buffer, contentType, expiry: Date.now() + 3600000 });
-            res.setHeader('Content-Type', contentType);
-            res.setHeader('Content-Length', buffer.length);
-            return res.status(200).send(buffer);
+            const contentType = (remoteRes.headers.get('content-type') || '').toLowerCase();
+            if (contentType.startsWith('image/') && !contentType.includes('svg')) {
+              const arrayBuf = await remoteRes.arrayBuffer();
+              if (arrayBuf.byteLength <= 10 * 1024 * 1024) {
+                const buffer = Buffer.from(arrayBuf);
+                ogImageBinaryCache.set(img, { buffer, contentType, expiry: Date.now() + 3600000 });
+                res.setHeader('Content-Type', contentType);
+                res.setHeader('Content-Length', buffer.length);
+                return res.status(200).send(buffer);
+              }
+            }
           }
         } catch (fetchErr) {
           console.warn('[OG-Image] Direct remote fetch failed, falling back:', fetchErr);
@@ -8698,9 +9268,9 @@ FORMAT YOUR RESPONSE IN JSON STRICTLY:
 
       // 4. Fallback category image
       const fallbackUrl = getCategoryEditorialFallbackImage(article?.primary_category);
-      if (fallbackUrl && fallbackUrl !== img) {
+      if (fallbackUrl && fallbackUrl !== img && isSafePublicHttpUrl(fallbackUrl)) {
         try {
-          const fallbackRes = await fetch(fallbackUrl, { signal: AbortSignal.timeout(4000) });
+          const fallbackRes = await fetch(fallbackUrl, { redirect: 'manual', signal: AbortSignal.timeout(4000) });
           if (fallbackRes.ok) {
             const arrayBuf = await fallbackRes.arrayBuffer();
             const buffer = Buffer.from(arrayBuf);
@@ -8723,12 +9293,13 @@ FORMAT YOUR RESPONSE IN JSON STRICTLY:
     }
   });
 
-  // Universal Image Proxy with Access-Control-Allow-Origin: * for seamless Web Share & Clipboard API
+  // Universal Image Proxy with strict public-host SSRF protection & image MIME enforcement
   app.get('/api/share/image-proxy', async (req, res) => {
     try {
-      const targetUrl = req.query.url as string;
-      if (!targetUrl || (!targetUrl.startsWith('http://') && !targetUrl.startsWith('https://'))) {
-        return res.status(400).send('Missing or invalid image url parameter');
+      const targetUrl = String(req.query.url || '').trim();
+      if (!targetUrl || !isSafePublicHttpUrl(targetUrl)) {
+        securityMetrics.blockedTraversalOrSsrf += 1;
+        return res.status(400).send('Blocked or invalid image URL');
       }
 
       res.setHeader('Access-Control-Allow-Origin', '*');
@@ -8740,20 +9311,30 @@ FORMAT YOUR RESPONSE IN JSON STRICTLY:
         return res.status(200).send(cached.buffer);
       }
 
-      const proxyRes = await fetch(targetUrl, { signal: AbortSignal.timeout(6000) });
+      const proxyRes = await fetch(targetUrl, {
+        redirect: 'manual',
+        signal: AbortSignal.timeout(6000),
+      });
       if (!proxyRes.ok) {
         return res.status(proxyRes.status).send('Failed to fetch target image');
       }
 
+      const contentType = (proxyRes.headers.get('content-type') || '').toLowerCase();
+      if (!contentType.startsWith('image/') || contentType.includes('svg')) {
+        return res.status(415).send('Only raster image responses are permitted');
+      }
+
       const arrayBuf = await proxyRes.arrayBuffer();
+      if (arrayBuf.byteLength > 10 * 1024 * 1024) {
+        return res.status(413).send('Image exceeds proxy size limit');
+      }
       const buffer = Buffer.from(arrayBuf);
-      const contentType = proxyRes.headers.get('content-type') || 'image/jpeg';
       ogImageBinaryCache.set(targetUrl, { buffer, contentType, expiry: Date.now() + 3600000 });
       res.setHeader('Content-Type', contentType);
       res.setHeader('Content-Length', buffer.length);
       return res.status(200).send(buffer);
     } catch (err: any) {
-      return res.status(500).send('Proxy error: ' + (err?.message || 'unknown'));
+      return res.status(500).send('Proxy error');
     }
   });
 

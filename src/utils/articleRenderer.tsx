@@ -3,6 +3,30 @@ import { ExternalLink, FileText, Camera, ZoomIn, X, Columns, Download } from 'lu
 import { VideoPlayerBox } from '../components/VideoPlayerBox';
 import { extractYouTubeId } from './videoUtils';
 
+function sanitizeSafeHref(rawUrl: string): string {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return '#';
+  const lowered = trimmed.replace(/[\u0000-\u001F\s]+/g, '').toLowerCase();
+  if (
+    lowered.startsWith('javascript:') ||
+    lowered.startsWith('vbscript:') ||
+    lowered.startsWith('data:') ||
+    lowered.startsWith('file:')
+  ) {
+    return '#';
+  }
+  if (
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('mailto:') ||
+    trimmed.startsWith('/') ||
+    trimmed.startsWith('#')
+  ) {
+    return trimmed;
+  }
+  return `https://${trimmed}`;
+}
+
 export interface InlineImageData {
   url: string;
   caption?: string;
@@ -110,12 +134,8 @@ export const renderArticleParagraph = (text: string, isDarkBg = false): React.Re
     if (/^<a\b[^>]*>[\s\S]*?<\/a>$/i.test(part)) {
       const hrefMatch = part.match(/href=["'](.*?)["']/i);
       const innerMatch = part.match(/^<a\b[^>]*>([\s\S]*?)<\/a>$/i);
-      let linkUrl = hrefMatch ? hrefMatch[1].trim() : '#';
+      const linkUrl = sanitizeSafeHref(hrefMatch ? hrefMatch[1] : '#');
       const linkLabel = innerMatch ? innerMatch[1].trim() : linkUrl;
-
-      if (!linkUrl.startsWith('http://') && !linkUrl.startsWith('https://') && !linkUrl.startsWith('/') && !linkUrl.startsWith('#')) {
-        linkUrl = 'https://' + linkUrl;
-      }
 
       const isDoc =
         linkUrl.toLowerCase().includes('.pdf') ||
@@ -201,10 +221,7 @@ export const renderArticleParagraph = (text: string, isDarkBg = false): React.Re
       const match = part.match(/^\[(.*?)\]\((.*?)\)$/);
       if (match) {
         const linkText = match[1];
-        let linkUrl = match[2];
-        if (!linkUrl.startsWith('http://') && !linkUrl.startsWith('https://') && !linkUrl.startsWith('/') && !linkUrl.startsWith('#')) {
-          linkUrl = 'https://' + linkUrl;
-        }
+        const linkUrl = sanitizeSafeHref(match[2]);
         const isDoc =
           linkUrl.toLowerCase().includes('.pdf') ||
           linkUrl.toLowerCase().includes('drive.google.com') ||
