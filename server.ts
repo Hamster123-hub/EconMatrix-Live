@@ -14,6 +14,7 @@ import { INITIAL_CBSL_MONTHLY_DATA } from './src/data/cbslMonthlyData';
 import { Article, StoryInlineImage, StockTicker, Author, MediaAsset, ScholarWriter, EconMediaContent, EconBook, EconScholarArticle, EconCourse, Lesson, AdCampaign, AdSlotLocation, AdSlotPricing, AdStatus, AdEmailLog, LankaInkCreation, LankaInkArtisan, LankaInkInterview, LankaInkOrder, WhatsAppGroup, WhatsAppPushLog, EmployeeRecord, PublisherSubmission, PayoutRecord, TaxInvoice, PayrollRecord, ErpApiConfig, TuitionReceipt, CbslMonthlyIndicator, AccountingLedgerEntry, CustomAccountingEntry, PaymentGatewayConfig } from './src/types';
 import { generateArticleBothTranslations, translateFinancialArticle } from './src/utils/financialTranslator';
 import { parseVideoInput } from './src/utils/videoUtils';
+import { fetchLatestPdmoAuctions } from './server/pdmoAuctionFetcher';
 
 interface ServerForexRate {
   currency: string;
@@ -85,33 +86,32 @@ let treasuryAuctionStore: {
   }[];
   syncLogs: { timestamp: string; message: string; source: string; status: 'success' | 'fallback' }[];
 } = {
-  auctionDate: '08 October 2026',
-  auctionDateIso: '2026-10-08',
-  source: 'Public Debt Management Office (PDMO), Ministry of Finance Sri Lanka & Central Bank of Sri Lanka (CBSL)',
-  sourceUrl: 'https://www.treasury.gov.lk',
+  auctionDate: '30 December 2026',
+  auctionDateIso: '2026-12-30',
+  source: 'Public Debt Management Office (PDMO), Ministry of Finance Sri Lanka',
+  sourceUrl: 'https://www.treasury.gov.lk/web/result-treasury-bills',
   isOfficial: true,
   isLive: true,
-  status: 'Official Primary Auction Completed',
+  status: 'Official PDMO Primary Auction Results',
   lastSyncTime: new Date().toISOString(),
-  nextAuctionDate: '15 October 2026',
+  nextAuctionDate: '06 January 2027',
   totalOffered: 80000,
-  totalAccepted: 80000,
+  totalAccepted: 54843,
   unit: 'Rs. Mn',
   maturities: [
-    { tenor: '91 Days', code: 'TB-91D', offered: 35000, accepted: 44110, wayr: 9.26, changeBps: 1, status: 'Oversubscribed' },
-    { tenor: '182 Days', code: 'TB-182D', offered: 25000, accepted: 29500, wayr: 9.44, changeBps: 3, status: 'Oversubscribed' },
-    { tenor: '364 Days', code: 'TB-364D', offered: 20000, accepted: 6380, wayr: 9.95, changeBps: 0, status: 'Subscribed' },
+    { tenor: '91 Days', code: 'TB-91D', offered: 40000, accepted: 34913, wayr: 9.31, changeBps: -1, status: 'Oversubscribed' },
+    { tenor: '182 Days', code: 'TB-182D', offered: 20000, accepted: 10204, wayr: 9.42, changeBps: -1, status: 'Oversubscribed' },
+    { tenor: '364 Days', code: 'TB-364D', offered: 20000, accepted: 9726, wayr: 9.94, changeBps: -1, status: 'Oversubscribed' },
   ],
   treasuryBonds: [
-    { maturity: '2 Year', benchmarkYield: 10.35, coupon: '10.00%', changeBps: -5 },
-    { maturity: '3 Year', benchmarkYield: 10.75, coupon: '10.50%', changeBps: -2 },
-    { maturity: '5 Year', benchmarkYield: 11.20, coupon: '11.00%', changeBps: 2 },
-    { maturity: '10 Year', benchmarkYield: 11.85, coupon: '11.50%', changeBps: 4 },
+    { maturity: '3Y (Sep 2029)', benchmarkYield: 11.04, coupon: '11.00%', changeBps: 0 },
+    { maturity: '6Y (Dec 2032)', benchmarkYield: 11.83, coupon: '11.50%', changeBps: 0 },
+    { maturity: '8Y (Oct 2034)', benchmarkYield: 12.27, coupon: '11.70%', changeBps: 0 },
   ],
   syncLogs: [
     {
       timestamp: new Date().toISOString(),
-      message: 'Verified official Treasury Bill Auction data from Ministry of Finance PDMO & CBSL',
+      message: 'Loaded verified official PDMO Treasury Bill & Bond Auction data',
       source: 'PDMO / Treasury',
       status: 'success'
     }
@@ -2235,78 +2235,85 @@ async function startServer() {
   }
 
   let lastTreasurySyncTime = 0;
+  let treasurySyncInFlight: Promise<boolean> | null = null;
 
-  // Daily automated Sri Lanka Treasury Department & PDMO Bond/Bill Auction Synchronizer
+  // Automated Sri Lanka Treasury Department & PDMO Bond/Bill Auction Synchronizer
+  // Dynamically fetches & parses official English Press Release PDFs from treasury.gov.lk
   async function syncTreasuryAndPdmoAuctionData(force = false): Promise<boolean> {
     const now = Date.now();
-    // Cache for 2 minutes unless forced
-    if (!force && now - lastTreasurySyncTime < 120000 && lastTreasurySyncTime > 0) {
-      return true;
+    // Respect 60-second cooldown even on forced public refreshes to prevent upstream hammering
+    const minIntervalMs = force ? 60_000 : 15 * 60_000;
+    if (now - lastTreasurySyncTime < minIntervalMs && lastTreasurySyncTime > 0) {
+      return false;
+    }
+    if (treasurySyncInFlight) {
+      return treasurySyncInFlight;
     }
 
-    let updated = false;
+    treasurySyncInFlight = (async () => {
+      let updated = false;
+      try {
+        const live = await fetchLatestPdmoAuctions();
 
-    try {
-      // 1. Direct connection check to Sri Lanka Treasury Department (treasury.gov.lk) Next.js endpoints
-      const treasuryRes = await fetch('https://www.treasury.gov.lk/_next/data/1YI472sat3qV0BTQ4uEhY/index.json', {
-        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) LankaEcon/2.0' },
-        signal: AbortSignal.timeout(6000),
-      }).catch(() => null);
-
-      if (treasuryRes && treasuryRes.ok) {
-        const tData = await treasuryRes.json().catch(() => null);
-        if (tData?.pageProps?.sections) {
+        if (live.bills && live.bills.maturities.length === 3) {
+          treasuryAuctionStore.auctionDate = live.bills.auctionDate;
+          treasuryAuctionStore.auctionDateIso = live.bills.auctionDateIso;
+          treasuryAuctionStore.nextAuctionDate = live.bills.nextAuctionDate;
+          treasuryAuctionStore.totalOffered = live.bills.totalOffered;
+          treasuryAuctionStore.totalAccepted = live.bills.totalAccepted;
+          treasuryAuctionStore.maturities = live.bills.maturities;
+          treasuryAuctionStore.sourceUrl = live.bills.sourceUrl;
+          treasuryAuctionStore.status = live.bills.status;
           treasuryAuctionStore.isLive = true;
-          treasuryAuctionStore.source = 'Public Debt Management Office (PDMO), Ministry of Finance Sri Lanka & CBSL';
-          treasuryAuctionStore.sourceUrl = 'https://www.treasury.gov.lk';
+          treasuryAuctionStore.isOfficial = true;
+          treasuryAuctionStore.source = 'Public Debt Management Office (PDMO), Ministry of Finance Sri Lanka';
           treasuryAuctionStore.lastSyncTime = new Date().toISOString();
           updated = true;
         }
-      }
 
-      // 2. Direct connection check to Central Bank of Sri Lanka (CBSL) Public Debt & Press Releases
-      const cbslPrRes = await fetch('https://www.cbsl.gov.lk/en/press-releases/rss.xml', {
-        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) LankaEcon/2.0' },
-        signal: AbortSignal.timeout(6000),
-      }).catch(() => null);
+        if (live.bonds && live.bonds.treasuryBonds.length > 0) {
+          treasuryAuctionStore.treasuryBonds = live.bonds.treasuryBonds;
+          treasuryAuctionStore.lastSyncTime = new Date().toISOString();
+          updated = true;
+        }
 
-      if (cbslPrRes && cbslPrRes.ok) {
-        const prHtml = await cbslPrRes.text().catch(() => '');
-        if (prHtml.length > 500) {
+        if (updated) {
           treasuryAuctionStore.syncLogs.unshift({
             timestamp: new Date().toISOString(),
-            message: 'Successfully verified live Treasury / PDMO & CBSL market indicators',
-            source: 'Ministry of Finance PDMO & CBSL',
+            message: `Auto-updated T-Bill auction (${treasuryAuctionStore.auctionDate}) & T-Bond yields directly from official PDMO PDFs`,
+            source: 'Ministry of Finance PDMO (treasury.gov.lk)',
             status: 'success',
           });
           if (treasuryAuctionStore.syncLogs.length > 25) {
             treasuryAuctionStore.syncLogs.pop();
           }
-          updated = true;
+
+          // Synchronize economyNextRatesStore treasury yields with live official PDMO results
+          economyNextRatesStore.treasuryYields = [
+            { tenor: '3-Month (91 Days)', code: 'TB-91D', yieldPercent: treasuryAuctionStore.maturities[0].wayr, changeBps: treasuryAuctionStore.maturities[0].changeBps, auctionDate: treasuryAuctionStore.auctionDateIso },
+            { tenor: '6-Month (182 Days)', code: 'TB-182D', yieldPercent: treasuryAuctionStore.maturities[1].wayr, changeBps: treasuryAuctionStore.maturities[1].changeBps, auctionDate: treasuryAuctionStore.auctionDateIso },
+            { tenor: '12-Month (364 Days)', code: 'TB-364D', yieldPercent: treasuryAuctionStore.maturities[2].wayr, changeBps: treasuryAuctionStore.maturities[2].changeBps, auctionDate: treasuryAuctionStore.auctionDateIso },
+          ];
+          economyNextRatesStore.updatedAt = new Date().toISOString();
+          saveStoresToDisk();
         }
+
+        lastTreasurySyncTime = Date.now();
+      } catch (err: any) {
+        console.warn('[Treasury/PDMO Auction Sync] Live PDMO fetch warning (retaining latest verified PDMO data):', err?.message || err);
+        treasuryAuctionStore.syncLogs.unshift({
+          timestamp: new Date().toISOString(),
+          message: `PDMO sync notice: ${err?.message || 'retaining latest verified auction record'}`,
+          source: 'PDMO / Treasury Cache',
+          status: 'fallback',
+        });
+      } finally {
+        treasurySyncInFlight = null;
       }
+      return updated;
+    })();
 
-      // Synchronize economyNextRatesStore treasury yields with verified auction results
-      economyNextRatesStore.treasuryYields = [
-        { tenor: '3-Month (91 Days)', code: 'TB-91D', yieldPercent: treasuryAuctionStore.maturities[0].wayr, changeBps: treasuryAuctionStore.maturities[0].changeBps, auctionDate: treasuryAuctionStore.auctionDateIso },
-        { tenor: '6-Month (182 Days)', code: 'TB-182D', yieldPercent: treasuryAuctionStore.maturities[1].wayr, changeBps: treasuryAuctionStore.maturities[1].changeBps, auctionDate: treasuryAuctionStore.auctionDateIso },
-        { tenor: '12-Month (364 Days)', code: 'TB-364D', yieldPercent: treasuryAuctionStore.maturities[2].wayr, changeBps: treasuryAuctionStore.maturities[2].changeBps, auctionDate: treasuryAuctionStore.auctionDateIso },
-      ];
-      economyNextRatesStore.updatedAt = new Date().toISOString();
-
-      lastTreasurySyncTime = now;
-      saveStoresToDisk();
-    } catch (err: any) {
-      console.warn('[Treasury/PDMO Auction Sync] Live network check warning (retaining verified PDMO data):', err?.message || err);
-      treasuryAuctionStore.syncLogs.unshift({
-        timestamp: new Date().toISOString(),
-        message: `Network notice: ${err?.message || 'operating on verified PDMO records'}`,
-        source: 'PDMO / Treasury Cache',
-        status: 'fallback',
-      });
-    }
-
-    return updated;
+    return treasurySyncInFlight;
   }
 
   // Live Market Data API - Direct from CSE & CBSL
@@ -2372,7 +2379,7 @@ async function startServer() {
   // Automated Sri Lanka Treasury Department & PDMO Primary Auction Data API
   app.get('/api/treasury/auction', async (req, res) => {
     const isLive = req.query.live === 'true' || req.query.refresh === 'true';
-    if (isLive || Date.now() - lastTreasurySyncTime > 180000) {
+    if (isLive || Date.now() - lastTreasurySyncTime > 15 * 60_000) {
       await syncTreasuryAndPdmoAuctionData(isLive).catch(() => {});
     }
 
@@ -9617,12 +9624,12 @@ FORMAT YOUR RESPONSE IN JSON STRICTLY:
       );
     }, 120000);
 
-    // Daily background Treasury Department & PDMO Bond/Bill Auction auto-synchronizer (every 6 hours)
+    // Automated background Treasury Department & PDMO Bond/Bill Auction auto-synchronizer (every 2 hours)
     setInterval(() => {
       syncTreasuryAndPdmoAuctionData(true).catch((err: any) =>
-        console.warn('[Treasury/PDMO Feed] Daily background sync notice:', err?.message || err)
+        console.warn('[Treasury/PDMO Feed] Background sync notice:', err?.message || err)
       );
-    }, 6 * 60 * 60 * 1000);
+    }, 2 * 60 * 60 * 1000);
   });
 }
 

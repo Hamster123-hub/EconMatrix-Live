@@ -9,28 +9,27 @@ interface BondsForexSidebarProps {
 }
 
 const DEFAULT_AUCTION_DATA: TreasuryAuctionData = {
-  auctionDate: '08 October 2026',
-  auctionDateIso: '2026-10-08',
-  source: 'Public Debt Management Office (PDMO), Ministry of Finance Sri Lanka & Central Bank of Sri Lanka (CBSL)',
-  sourceUrl: 'https://www.treasury.gov.lk',
+  auctionDate: '30 December 2026',
+  auctionDateIso: '2026-12-30',
+  source: 'Public Debt Management Office (PDMO), Ministry of Finance Sri Lanka',
+  sourceUrl: 'https://www.treasury.gov.lk/web/result-treasury-bills',
   isOfficial: true,
   isLive: true,
-  status: 'Official Primary Auction Completed',
+  status: 'Official PDMO Primary Auction Results',
   lastSyncTime: new Date().toISOString(),
-  nextAuctionDate: '15 October 2026',
+  nextAuctionDate: '06 January 2027',
   totalOffered: 80000,
-  totalAccepted: 80000,
+  totalAccepted: 54843,
   unit: 'Rs. Mn',
   maturities: [
-    { tenor: '91 Days', code: 'TB-91D', offered: 35000, accepted: 44110, wayr: 9.26, changeBps: 1, status: 'Oversubscribed' },
-    { tenor: '182 Days', code: 'TB-182D', offered: 25000, accepted: 29500, wayr: 9.44, changeBps: 3, status: 'Oversubscribed' },
-    { tenor: '364 Days', code: 'TB-364D', offered: 20000, accepted: 6380, wayr: 9.95, changeBps: 0, status: 'Subscribed' },
+    { tenor: '91 Days', code: 'TB-91D', offered: 40000, accepted: 34913, wayr: 9.31, changeBps: -1, status: 'Oversubscribed' },
+    { tenor: '182 Days', code: 'TB-182D', offered: 20000, accepted: 10204, wayr: 9.42, changeBps: -1, status: 'Oversubscribed' },
+    { tenor: '364 Days', code: 'TB-364D', offered: 20000, accepted: 9726, wayr: 9.94, changeBps: -1, status: 'Oversubscribed' },
   ],
   treasuryBonds: [
-    { maturity: '2 Year', benchmarkYield: 10.35, coupon: '10.00%', changeBps: -5 },
-    { maturity: '3 Year', benchmarkYield: 10.75, coupon: '10.50%', changeBps: -2 },
-    { maturity: '5 Year', benchmarkYield: 11.20, coupon: '11.00%', changeBps: 2 },
-    { maturity: '10 Year', benchmarkYield: 11.85, coupon: '11.50%', changeBps: 4 },
+    { maturity: '3Y (Sep 2029)', benchmarkYield: 11.04, coupon: '11.00%', changeBps: 0 },
+    { maturity: '6Y (Dec 2032)', benchmarkYield: 11.83, coupon: '11.50%', changeBps: 0 },
+    { maturity: '8Y (Oct 2034)', benchmarkYield: 12.27, coupon: '11.70%', changeBps: 0 },
   ],
 };
 
@@ -44,32 +43,18 @@ export const BondsForexSidebar: React.FC<BondsForexSidebarProps> = ({
   const [syncToast, setSyncToast] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'bills' | 'bonds'>('bills');
 
-  // Load daily live auction results from backend (Ministry of Finance PDMO / CBSL Feed)
+  // Load live official auction results from backend (Ministry of Finance PDMO PDF Auto-Feed)
   const fetchLiveAuction = async (manual = false) => {
     try {
       setIsSyncing(true);
-      if (manual) {
-        // Trigger forced backend re-verification
-        const postRes = await fetch('/api/treasury/auction/sync', { method: 'POST' });
-        if (postRes.ok) {
-          const postJson = await postRes.json();
-          if (postJson?.data?.maturities) {
-            setAuctionData(postJson.data);
-            setSyncToast('✓ Synced with Sri Lanka Treasury / PDMO!');
-            setTimeout(() => setSyncToast(null), 3500);
-            return;
-          }
-        }
-      }
-
       const res = await fetch(`/api/treasury/auction${manual ? '?refresh=true' : ''}`);
       if (res.ok) {
         const json = await res.json();
         if (json?.data?.maturities) {
           setAuctionData(json.data);
           if (manual) {
-            setSyncToast('✓ Verified official PDMO auction data!');
-            setTimeout(() => setSyncToast(null), 3500);
+            setSyncToast(`✓ Synced latest PDMO auction (${json.data.auctionDate})`);
+            setTimeout(() => setSyncToast(null), 4000);
           }
         }
       }
@@ -377,16 +362,24 @@ export const BondsForexSidebar: React.FC<BondsForexSidebarProps> = ({
           )}
 
           {/* Official Verification Badge */}
-          <div className="mt-2 pt-1.5 border-t border-slate-200 flex items-center justify-between text-[9px] text-slate-500 font-mono">
-            <span className="flex items-center gap-1 text-[#0284C7] font-semibold">
-              <ShieldCheck className="w-3 h-3 text-emerald-600" />
-              <span>PDMO Ministry of Finance / CBSL Feed</span>
-            </span>
-            <span className="text-slate-400">Daily Auto-Updated</span>
+          <div className="mt-2 pt-1.5 border-t border-slate-200 flex items-center justify-between text-[9px] text-slate-500 font-mono gap-2">
+            <a
+              href={auctionData.sourceUrl || 'https://www.treasury.gov.lk/web/result-treasury-bills'}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className="flex items-center gap-1 text-[#0284C7] hover:underline font-semibold"
+              title="Open Official PDMO Press Release PDF"
+            >
+              <ShieldCheck className="w-3 h-3 text-emerald-600 shrink-0" />
+              <span>PDMO Official PDF</span>
+              <ExternalLink className="w-2.5 h-2.5 opacity-75 shrink-0" />
+            </a>
+            <span className="text-slate-400">Auto-Synced</span>
           </div>
         </div>
 
-        {/* Headline */}
+        {/* Dynamic Headline reflecting live yield direction */}
         <h3
           onClick={() => {
             const bondStory = articles.find(a => a.title.toLowerCase().includes('treasury') || a.title.toLowerCase().includes('yield') || a.primary_category === 'MARKETS') || articles[0];
@@ -394,7 +387,12 @@ export const BondsForexSidebar: React.FC<BondsForexSidebarProps> = ({
           }}
           className="font-sans text-[15.5px] sm:text-lg lg:text-[19px] font-bold sm:font-extrabold text-[#091527] hover:text-[#0284C7] leading-[1.25] tracking-[-0.01em] transition cursor-pointer pt-1"
         >
-          Sri Lanka Treasury Bill Yields Rise Across Maturities
+          {(() => {
+            const totalBps = (auctionData.maturities || []).reduce((sum, m) => sum + (m.changeBps || 0), 0);
+            if (totalBps < 0) return 'Sri Lanka Treasury Bill Yields Ease Across Maturities at PDMO Auction';
+            if (totalBps > 0) return 'Sri Lanka Treasury Bill Yields Edge Up Across Maturities at PDMO Auction';
+            return 'Sri Lanka Treasury Bill Yields Hold Steady at Latest PDMO Auction';
+          })()}
         </h3>
       </div>
     </div>
